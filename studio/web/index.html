@@ -121,10 +121,13 @@
           <select id="s-parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
         </label>
         <p class="muted">Больше — быстрее, но каждый пост тратит лимиты подписки ChatGPT. Обычно хватает 2.</p>
+        <label>Модель для карточек
+          <select id="s-codex-model"><option value="">как в настройках Codex</option></select>
+        </label>
+        <p class="muted" id="s-codex-model-hint">Список берётся из самого Codex. Модели «Fast and affordable» тратят лимиты медленнее.</p>
         <details>
           <summary>Дополнительно</summary>
           <label>Путь к codex.exe (если не нашёлся сам)<input id="s-codex-path" placeholder="C:\...\codex.exe"></label>
-          <label>Модель (пусто — как в Codex)<input id="s-codex-model" placeholder="например gpt-5.1-codex"></label>
         </details>
       </div>
 

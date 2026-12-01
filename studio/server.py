@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import codex_runner, config, jobs, photos, rozetka_api, scheduler, updater
+from . import codex_models, codex_runner, config, jobs, photos, rozetka_api, scheduler, updater
 
 if getattr(sys, "frozen", False):
     WEB = Path(sys._MEIPASS) / "studio" / "web"
@@ -97,6 +97,11 @@ class Handler(BaseHTTPRequestHandler):
                                  "version": VERSION})
             if p == "/api/codex":
                 return self._ok({"codex": _codex_status(q.get("refresh") == "1")})
+            if p == "/api/codex-models":  # модели, которые знает сам Codex
+                try:
+                    return self._ok({"models": codex_models.list_models(config.load())})
+                except RuntimeError as e:
+                    return self._ok({"models": [], "error": str(e)})
             if p == "/api/job":
                 j = jobs.get(q["key"])
                 since = int(q.get("since") or 0)

@@ -531,13 +531,37 @@ function renderSettings() {
   $("#s-delivery").value = s.delivery_text || "";
   $("#s-approve").checked = !!s.is_approve;
   $("#s-codex-path").value = s.codex_path || "";
-  $("#s-codex-model").value = s.codex_model || "";
+  fillCodexModels(s.codex_model || "");
   $("#s-parallel").value = String(s.parallel || 2);
   $("#s-parallel").onchange = async () => {
     try { await api("/api/settings", { parallel: Number($("#s-parallel").value) }); toast("Сохранено", "ok"); await loadState(); }
     catch (e) { toast(e.message, "err"); }
   };
   renderExample(); renderCodexKv(); renderUpdateKv();
+}
+// Модели берём у самого Codex (/api/codex-models); при ошибке пробуем снова не чаще раза в 30 с.
+let _codexModels = null, _codexModelsAt = 0;
+function fillCodexModels(current) {
+  const sel = $("#s-codex-model"), hint = $("#s-codex-model-hint");
+  const render = () => {  // сохранённое значение видно сразу, даже пока список грузится (иначе сохранение его сотрёт)
+    const models = _codexModels || [];
+    const extra = current && !models.some(m => m.slug === current) ? [{ slug: current, name: current + " (вручную)", note: "" }] : [];
+    sel.innerHTML = '<option value="">как в настройках Codex</option>' +
+      [...models, ...extra].map(m => `<option value="${esc(m.slug)}" title="${esc(m.note)}">${esc(m.name)}</option>`).join("");
+    sel.value = current || "";
+  };
+  render();
+  if (!_codexModels && Date.now() - _codexModelsAt > 30000) {
+    _codexModelsAt = Date.now();
+    fetch("/api/codex-models", { cache: "no-store" }).then(r => r.json()).then(d => {
+      _codexModels = d.models && d.models.length ? d.models : null;
+      hint.textContent = d.error ? "Список моделей не получен: " + d.error
+        : "Список берётся из самого Codex. Модели «Fast and affordable» тратят лимиты медленнее.";
+      const picked = sel.value;  // что человек успел выбрать, пока список грузился
+      render();
+      if ([...sel.options].some(o => o.value === picked)) sel.value = picked;
+    }).catch(e => { hint.textContent = "Список моделей не получен: " + e.message; });
+  }
 }
 function renderExample() {
   const tmp = { markup_type: $("#s-mtype").value, markup_value: $("#s-mval").value, round_to: $("#s-round").value };
