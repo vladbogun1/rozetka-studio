@@ -16,6 +16,7 @@ if (-not $env:CI) {
     --name RozetkaStudio `
     --icon "$PSScriptRoot\studio\web\icon.ico" `
     --add-data "$PSScriptRoot\studio\web;studio\web" `
+    --add-data "$PSScriptRoot\studio\lookup.ps1;studio" `
     --distpath dist --workpath build --specpath build `
     run.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }

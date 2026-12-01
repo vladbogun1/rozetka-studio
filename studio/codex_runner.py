@@ -118,6 +118,8 @@ class CodexRun:
         if server.URL["v"]:
             env["RS_STUDIO_URL"] = server.URL["v"]
         env["PYTHONUTF8"] = "1"
+        for k in [k for k in env if k.startswith("_PYI_") or k.startswith("_MEI")]:
+            env.pop(k)  # служебные переменные PyInstaller этого процесса Codex и его командам не нужны
         self.on_event({"kind": "status", "text": "Codex запускается…"})
         try:
             self.proc = subprocess.Popen(self._cmd(path), cwd=str(self.workdir), stdin=subprocess.PIPE,

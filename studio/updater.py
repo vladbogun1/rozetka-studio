@@ -17,7 +17,7 @@ from pathlib import Path
 REPO = "vladbogun1/rozetka-studio"
 ASSET = "RozetkaStudio.exe"
 UA = "RozetkaStudio-updater"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def _ver(tag):

@@ -4,11 +4,18 @@ from pathlib import Path
 
 
 def lookup_command():
-    """Как Codex вызывает справочники Rozetka из PowerShell."""
-    if getattr(sys, "frozen", False):
-        return f'& "{sys.executable}" lookup'
-    run_py = Path(__file__).resolve().parent.parent / "run.py"
-    return f'& "{sys.executable}" "{run_py}" lookup'
+    """Как Codex вызывает справочники Rozetka: PowerShell-скрипт спрашивает запущенную программу.
+
+    Не exe: в песочнице Codex (режим unelevated) onefile-exe не может распаковаться в %TEMP% → «код 1».
+    Скрипт кладём в папку данных — её Codex может читать, а копия в _MEI исчезает с выходом программы.
+    """
+    from . import config
+    src = Path(__file__).resolve().parent / "lookup.ps1"
+    dst = config.WORK / "lookup.ps1"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not dst.exists() or dst.read_bytes() != src.read_bytes():
+        dst.write_bytes(src.read_bytes())
+    return f'powershell -NoProfile -ExecutionPolicy Bypass -File "{dst}"'
 
 
 DRAFT_EXAMPLE = """{
