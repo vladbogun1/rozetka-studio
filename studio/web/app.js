@@ -185,6 +185,8 @@ function renderRunState() {
   rs.className = "run-state" + (running ? " on" : "");
   rs.textContent = running ? (j.status === "fetching" ? "читаю пост…" : "работает…") : (STATUS[j.status] || "");
   $("#btn-stop").classList.toggle("hidden", !running);
+  $("#btn-redo").classList.toggle("hidden", running || !S.sel || j.status === "created");
+  $("#btn-del").classList.toggle("hidden", running || !S.sel);
   const canRefine = !running && !!j.thread_id && !S.busy;
   $("#refine-input").disabled = !canRefine; $("#refine-go").disabled = !canRefine;
   $("#draft-state").textContent = j.created ? `создан · item_id ${j.created.item_id ?? ""}` : (S.dirty ? "есть правки" : "");
@@ -271,6 +273,31 @@ function prettyOut(s) {
   return s;
 }
 
+$("#btn-redo").onclick = async () => {
+  const j = S.job || {};
+  if (!await confirmBox("Собрать карточку заново?", "<p>Codex начнёт с нуля: заново прочитает пост и соберёт черновик. Текущий черновик и ваши правки удалятся.</p>", "Сделать заново")) return;
+  try {
+    const d = await api("/api/start", { url: j.url, fresh: true });
+    S.dirty = false;
+    await loadState();
+    await selectJob(d.key, true);
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#btn-del").onclick = async () => {
+  const j = S.job || {};
+  const note = j.status === "created" ? "<p>Товар на Rozetka останется — удалится только запись в программе.</p>" : "";
+  if (!await confirmBox("Удалить задачу?", `<p>Черновик и фото этой задачи удалятся из программы.</p>${note}`, "Удалить")) return;
+  try {
+    await api("/api/delete", { key: S.sel });
+    clearTimeout(S.pollT);
+    S.sel = null; S.job = null; S.draft = null; S.dirty = false; S.post = null;
+    $("#feed").innerHTML = '<div class="empty"><div class="empty-art">✦</div><p>Задача удалена. Вставьте ссылку на пост сверху.</p></div>';
+    renderDraft(); renderRunState();
+    await loadState();
+    if (S.jobs[0]) selectJob(S.jobs[0].key);
+    toast("Задача удалена", "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
 $("#btn-stop").onclick = async () => { try { await api("/api/cancel", { key: S.sel }); } catch (e) { toast(e.message, "err"); } };
 $("#refine-form").onsubmit = async e => {
   e.preventDefault();

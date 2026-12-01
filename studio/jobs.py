@@ -6,6 +6,7 @@ Codex одновременно работает только в одной за�
 import base64
 import json
 import math
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -189,7 +190,8 @@ def _after_codex(job, ok):
     log(f"{job.key}: {job.status}" + (f" — {job.error}" if job.error else ""))
 
 
-def start(url):
+def start(url, fresh=False):
+    """fresh=True — собрать карточку заново: старый черновик и сессия Codex удаляются."""
     channel, post_id = telegram.parse_link(url)
     key = f"{channel}-{post_id}"
     with _lock:
@@ -198,9 +200,11 @@ def start(url):
         job = _jobs.get(key)
         if job and job.status in ("fetching", "running"):
             return job
-        if job and job.status == "created":
-            raise RuntimeError("Товар по этому посту уже создан на Rozetka — откройте задачу слева")
-        if job and job.status == "ready":
+        if job and job.status == "sending":
+            raise RuntimeError("Товар по этому посту сейчас отправляется на Rozetka")
+        if (job and job.status == "created") or _already_created(f"https://t.me/{channel}/{post_id}"):
+            raise RuntimeError("Товар по этому посту уже создан на Rozetka (см. «Мои товары»)")
+        if job and job.status == "ready" and not fresh:
             return job  # черновик уже есть — не затираем правки; переделать можно просьбой к Codex
         job = Job(key, f"https://t.me/{channel}/{post_id}")
         if job.dir.exists():
@@ -271,6 +275,30 @@ def refine(key, request):
     threading.Thread(target=work, daemon=True).start()
 
 
+def _already_created(url):
+    """Пост уже публиковали: защита от дубля, даже если задачу удалили из списка."""
+    return any(h.get("source") == url for h in config.read_history())
+
+
+def delete(key):
+    """Убрать задачу из программы (папку с черновиком и фото). Товар на Rozetka не трогается."""
+    with _lock:
+        job = _jobs.get(key)
+        if job is None:
+            raise KeyError(key)
+        if _active["key"] == key or job.status in ("fetching", "running", "sending"):
+            raise RuntimeError("Задача сейчас в работе — дождитесь или остановите её")
+        if job.dir.resolve().parent != config.WORK.resolve():
+            raise RuntimeError("Странный путь задачи — не удаляю")
+        try:
+            shutil.rmtree(job.dir)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise RuntimeError(f"Не удалось удалить папку задачи (файл занят?): {e}") from e
+        del _jobs[key]
+
+
 def cancel(key):
     run = _active.get("run")
     if _active.get("key") == key and run:
@@ -339,7 +367,7 @@ def send(key):
     with _lock:
         if job.status in ("running", "fetching", "sending"):
             raise RuntimeError("Задача сейчас занята")
-        if job.status == "created" or job.created:
+        if job.status == "created" or job.created or _already_created(job.url):
             raise RuntimeError("Этот товар уже создан на Rozetka")
         d = job.draft()
         if not d:

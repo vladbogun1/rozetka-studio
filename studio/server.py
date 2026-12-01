@@ -167,10 +167,13 @@ class Handler(BaseHTTPRequestHandler):
                 _codex_cache["data"] = None
                 return self._ok()
             if p == "/api/start":
-                j = jobs.start(b.get("url", ""))
+                j = jobs.start(b.get("url", ""), fresh=bool(b.get("fresh")))
                 return self._ok({"key": j.key})
             if p == "/api/refine":
                 jobs.refine(b["key"], (b.get("text") or "").strip() or "проверь карточку ещё раз")
+                return self._ok()
+            if p == "/api/delete":
+                jobs.delete(b["key"])
                 return self._ok()
             if p == "/api/cancel":
                 jobs.cancel(b["key"])

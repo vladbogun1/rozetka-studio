@@ -315,3 +315,4 @@ dialog #confirm-body { margin-top: 10px; font-size: 13.5px; }
 }
 
 .draft-body.locked{opacity:.55;pointer-events:none}
+.btn.danger:hover{color:var(--red);border-color:var(--red)}
