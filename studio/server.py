@@ -197,7 +197,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(e, 500)
 
 
+URL = {"v": None}  # адрес запущенного сервера — его получает Codex для справочников
+
+
 def serve(port):
+    URL["v"] = f"http://127.0.0.1:{port}"
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

@@ -5,6 +5,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 
@@ -212,7 +213,21 @@ def run_lookup(args):
         return 2
     try:
         params = dict(a.split("=", 1) for a in args[1:] if "=" in a)
-        rows = rozetka_api.lookup(args[0], params)
+        studio = os.environ.get("RS_STUDIO_URL")
+        if studio:  # из Codex: спрашиваем запущенную программу, у неё есть вход в Rozetka
+            req = urllib.request.Request(studio + "/api/lookup", method="POST",
+                                         data=json.dumps({"kind": args[0], "params": params}).encode(),
+                                         headers={"Content-Type": "application/json", "X-Studio": "1"})
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    resp = json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                resp = json.loads(e.read() or b"{}")
+            if not resp.get("ok"):
+                raise RuntimeError(resp.get("error") or "ошибка программы")
+            rows = resp["rows"]
+        else:
+            rows = rozetka_api.lookup(args[0], params)
         print(json.dumps(rows, ensure_ascii=False))
         return 0
     except Exception as e:

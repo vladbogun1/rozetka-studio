@@ -113,7 +113,10 @@ class CodexRun:
             self.ok = False
             return False
         env = dict(os.environ)
-        env.pop("ROZETKA_ALLOW_SEND", None)
+        env.pop("RS_DEV_ENV", None)  # путь к .env с паролем Codex не нужен
+        from . import server  # справочники Codex берёт у запущенной программы: пароль и токен ему не нужны
+        if server.URL["v"]:
+            env["RS_STUDIO_URL"] = server.URL["v"]
         env["PYTHONUTF8"] = "1"
         self.on_event({"kind": "status", "text": "Codex запускается…"})
         try:

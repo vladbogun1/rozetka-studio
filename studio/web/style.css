@@ -313,3 +313,5 @@ dialog #confirm-body { margin-top: 10px; font-size: 13.5px; }
   .draft-actions { flex-wrap: wrap; }
   .draft-actions .primary { margin-left: 0; flex: 1 1 100%; }
 }
+
+.draft-body.locked{opacity:.55;pointer-events:none}

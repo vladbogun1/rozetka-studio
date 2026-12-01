@@ -100,5 +100,5 @@ def refine(request):
 
 Текущая версия — в draft.json (там могут быть правки пользователя — сохрани их, если просьба их не касается).
 Справочники по-прежнему через: {lk} <categories|producers|series|attributes|values> key=value …
-Не трогай поля price и is_approve. Перепиши draft.json целиком и в 1–3 строках скажи, что изменил.
+Не трогай поля price, _price_manual, _supplier_price и is_approve. Перепиши draft.json целиком и в 1–3 строках скажи, что изменил.
 """

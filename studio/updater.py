@@ -73,7 +73,10 @@ def install(info, progress=None):
         raise RuntimeError("Обновлений нет")
     exe = Path(sys.executable)
     new = exe.with_suffix(".new")
-    expected = _get(info["sha_url"]).decode().split()[0].strip().lower()
+    parts = _get(info["sha_url"]).decode(errors="replace").split()
+    if not parts or len(parts[0]) != 64:
+        raise RuntimeError("В релизе битый файл контрольной суммы")
+    expected = parts[0].lower()
 
     req = urllib.request.Request(info["exe_url"], headers={"User-Agent": UA})
     h = hashlib.sha256()
@@ -106,5 +109,7 @@ def install(info, progress=None):
 
 def restart(exe, open_browser=False):
     args = [str(exe)] + ([] if open_browser else ["--no-browser"])
-    subprocess.Popen(args, creationflags=0x00000010 if sys.platform == "win32" else 0)
+    # новый onefile-exe должен распаковаться заново, а не подхватить _MEI старого процесса
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    subprocess.Popen(args, env=env, creationflags=0x00000010 if sys.platform == "win32" else 0)
     os._exit(0)

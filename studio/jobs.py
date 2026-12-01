@@ -127,12 +127,16 @@ def busy():
 def compute_price(supplier_price, cfg):
     if not supplier_price:
         return None
-    p = float(supplier_price)
+    try:
+        p = float(str(supplier_price).replace(" ", "").replace(" ", "").replace(",", "."))
+    except ValueError:
+        return None
     t, v = cfg.get("markup_type"), float(cfg.get("markup_value") or 0)
     if t == "percent":
         p = p * (1 + v / 100)
     elif t == "fixed":
         p = p + v
+    p = round(p, 4)  # 85000 * 1.1 = 93500.00000000001 — иначе ceil уводит на шаг выше
     step = int(cfg.get("round_to") or 1)
     return int(math.ceil(p / step) * step) if step > 1 else int(round(p))
 
@@ -147,8 +151,8 @@ def finalize_draft(job, d, cfg):
     d.setdefault("available", True)
     d.setdefault("stock_quantity", 1)
     photos = (job.post or {}).get("photos") or []
-    pics = [p for p in (d.get("pictures") or []) if isinstance(p, dict)]
-    if not pics:
+    pics = [p if isinstance(p, dict) else {"file": str(p)} for p in (d.get("pictures") or [])]
+    if "pictures" not in d:
         pics = [{"file": p} for p in photos]
     d["pictures"] = pics
     return d
@@ -159,7 +163,7 @@ def finalize_draft(job, d, cfg):
 def _run_codex(job, text, images=(), resume=False):
     cfg = config.load()
     run = codex_runner.CodexRun(cfg, job.dir, text, job.add_event, images=images,
-                                resume_thread=job.thread_id if resume else None, extra_dirs=[config.HOME])
+                                resume_thread=job.thread_id if resume else None)
     _active.update(key=job.key, run=run)
     try:
         ok = run.run()
@@ -194,6 +198,10 @@ def start(url):
         job = _jobs.get(key)
         if job and job.status in ("fetching", "running"):
             return job
+        if job and job.status == "created":
+            raise RuntimeError("Товар по этому посту уже создан на Rozetka — откройте задачу слева")
+        if job and job.status == "ready":
+            return job  # черновик уже есть — не затираем правки; переделать можно просьбой к Codex
         job = Job(key, f"https://t.me/{channel}/{post_id}")
         if job.dir.exists():
             for f in job.dir.iterdir():
@@ -240,6 +248,8 @@ def refine(key, request):
             raise RuntimeError("Codex сейчас занят")
         if not job.thread_id:
             raise RuntimeError("У задачи нет сессии Codex — запустите заново")
+        if job.status == "created":
+            raise RuntimeError("Товар уже создан на Rozetka — правьте его в кабинете продавца")
         _active["key"] = key
         job.status = "running"
         job.save()
@@ -293,6 +303,8 @@ def build_body(job, d):
             f = (job.dir / p["file"]).resolve()
             if job.dir.resolve() not in f.parents or not f.exists():
                 raise ValueError(f"Нет файла фото {p['file']}")
+            if f.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
+                raise ValueError(f"{p['file']} — не фото")
             pics.append({"body": base64.b64encode(f.read_bytes()).decode()})
         elif p.get("link"):
             pics.append({"link": p["link"]})
@@ -325,16 +337,23 @@ def check(key):
 def send(key):
     job = get(key)
     with _lock:
-        if job.status == "running":
-            raise RuntimeError("Codex ещё работает")
+        if job.status in ("running", "fetching", "sending"):
+            raise RuntimeError("Задача сейчас занята")
+        if job.status == "created" or job.created:
+            raise RuntimeError("Этот товар уже создан на Rozetka")
         d = job.draft()
         if not d:
             raise ValueError("Черновика нет")
         body = build_body(job, d)
+        prev, job.status = job.status, "sending"
+    try:  # сетевой вызов — без общего замка, чтобы интерфейс не замирал
         item = rozetka_api.create_item(body)
-        job.created = item
-        job.status = "created"
-        job.save()
+    except Exception:
+        job.status = prev
+        raise
+    job.created = item or {"item_id": None}
+    job.status = "created"
+    job.save()
     rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "source": job.url, "key": job.key,
            "item_id": (item or {}).get("item_id"), "name_ua": d.get("name_ua"), "price": d.get("price")}
     config.add_history(rec)

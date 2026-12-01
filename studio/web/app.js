@@ -41,7 +41,7 @@ function ago(ts) {
   if (s < 60) return "только что"; if (s < 3600) return Math.floor(s / 60) + " мин назад";
   if (s < 86400) return Math.floor(s / 3600) + " ч назад"; return new Date(ts * 1000).toLocaleDateString("ru-RU");
 }
-const STATUS = { new: "новая", fetching: "читаю пост", running: "Codex работает", ready: "черновик", failed: "ошибка", created: "создан" };
+const STATUS = { new: "новая", fetching: "читаю пост", running: "Codex работает", ready: "черновик", failed: "ошибка", created: "создан", sending: "отправляю" };
 const ALLOWED = new Set(["P", "UL", "OL", "LI", "B", "STRONG", "I", "EM", "BR", "H3", "H4", "SPAN"]);
 function safeHtml(html) {
   const doc = new DOMParser().parseFromString(`<div>${html || ""}</div>`, "text/html");
@@ -143,6 +143,7 @@ $("#link-form").onsubmit = async e => {
 };
 
 async function selectJob(key, fresh) {
+  if (key === S.sel && !fresh) return;
   if (S.dirty && S.sel && S.sel !== key) {
     if (!await confirmBox("Есть несохранённые правки", "Перейти к другой задаче и потерять правки карточки?", "Перейти")) return;
   }
@@ -164,7 +165,9 @@ async function poll(withDraft) {
     let needDraft = false;
     for (const ev of d.events) { addEvent(ev); if (ev.kind === "draft" || ev.kind === "created") needDraft = true; }
     S.since += d.events.length;
-    if (withDraft && d.draft !== undefined) { if (!S.dirty) { S.draft = d.draft; renderDraft(); } }
+    if (withDraft && d.draft !== undefined) {
+      if (!S.dirty || prevStatus === "running") { S.draft = d.draft; S.dirty = false; renderDraft(); }
+    }
     else if (needDraft || (prevStatus && prevStatus !== d.job.status)) { return poll(true); }
     renderRunState();
     const j = S.jobs.find(x => x.key === key);
@@ -176,7 +179,8 @@ async function poll(withDraft) {
 
 function renderRunState() {
   const j = S.job || {};
-  const running = ["fetching", "running"].includes(j.status);
+  const running = ["fetching", "running", "sending"].includes(j.status);
+  $("#draft").classList.toggle("locked", running);
   const rs = $("#run-state");
   rs.className = "run-state" + (running ? " on" : "");
   rs.textContent = running ? (j.status === "fetching" ? "читаю пост…" : "работает…") : (STATUS[j.status] || "");
@@ -285,6 +289,7 @@ function calcPrice(sp) {
   const s = S.settings; if (!sp) return null;
   let p = Number(sp); const v = Number(s.markup_value || 0);
   if (s.markup_type === "percent") p *= 1 + v / 100; else if (s.markup_type === "fixed") p += v;
+  p = Math.round(p * 10000) / 10000;   // 85000 * 1.1 = 93500.00000000001
   const step = Number(s.round_to || 1);
   return step > 1 ? Math.ceil(p / step) * step : Math.round(p);
 }

@@ -79,9 +79,13 @@ def login(username=None, password=None):
     if not resp.get("success"):
         raise RozetkaError("Rozetka не пустила: " + _error_text(resp), resp.get("errors"))
     c = resp["content"]
-    config.HOME.mkdir(parents=True, exist_ok=True)
-    config.TOKEN_FILE.write_text(json.dumps({"token": c["access_token"], "at": int(time.time()), "user": username}),
-                                 encoding="utf-8")
+    _mem_token["v"] = c["access_token"]
+    try:  # из песочницы Codex (lookup) запись запрещена — тогда токен живёт только в памяти процесса
+        config.HOME.mkdir(parents=True, exist_ok=True)
+        config.TOKEN_FILE.write_text(json.dumps({"token": c["access_token"], "at": int(time.time()), "user": username}),
+                                     encoding="utf-8")
+    except OSError:
+        pass
     m = c.get("market") or {}
     perms = c.get("permissions") or []
     return {
@@ -95,6 +99,9 @@ def login(username=None, password=None):
     }
 
 
+_mem_token = {"v": None}
+
+
 def _token():
     cfg = config.load()
     if config.TOKEN_FILE.exists():
@@ -105,7 +112,7 @@ def _token():
         except (ValueError, KeyError):
             pass
     login()
-    return json.loads(config.TOKEN_FILE.read_text(encoding="utf-8"))["token"]
+    return _mem_token["v"]
 
 
 def call(method, path, body=None, query=None):
@@ -161,8 +168,13 @@ def _rows(content, key):
     return content or []
 
 
+LOOKUP_KINDS = ("categories", "producers", "series", "attributes", "values")
+
+
 def lookup(kind, params):
     """kind: categories | producers | series | attributes | values. Возвращает компактный список."""
+    if kind not in LOOKUP_KINDS:
+        raise ValueError(f"Неизвестный справочник {kind!r}: " + ", ".join(LOOKUP_KINDS))
     params = dict(params)
     if kind == "attributes":
         params.setdefault("pageSize", 100)
