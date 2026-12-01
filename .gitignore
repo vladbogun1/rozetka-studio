@@ -1,0 +1,12 @@
+.venv/
+dist/
+build/
+_tmp/
+_shots/
+_logs/
+_backups/
+__pycache__/
+*.pyc
+.env
+HANDOFF.md
+.claude/

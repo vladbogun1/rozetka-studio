@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rozetka Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300a046'/%3E%3Cpath d='M9 22V10h7a4 4 0 0 1 0 8h-7m7 0 5 4' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">R</span>
+    <span class="brand-name">Rozetka <b>Studio</b></span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="new">Новый товар</button>
+    <button class="tab" data-tab="goods">Мои товары</button>
+    <button class="tab" data-tab="settings">Настройки</button>
+  </nav>
+  <div class="chips">
+    <span class="chip" id="chip-codex" title="Codex"><i></i>Codex</span>
+    <span class="chip" id="chip-rozetka" title="Rozetka"><i></i>Rozetka</span>
+    <button class="chip chip-update hidden" id="chip-update">Обновление</button>
+  </div>
+</header>
+
+<main>
+  <!-- ===== Новый товар ===== -->
+  <section class="view active" id="view-new">
+    <form class="linkbar" id="link-form">
+      <div class="linkbox">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M21.5 4.5 2.8 11.7c-1 .4-1 1.6.1 1.9l4.6 1.4 1.8 5.6c.3.9 1.4 1.1 2 .4l2.6-2.6 4.8 3.5c.8.6 1.9.1 2.1-.8L23.9 6c.3-1.2-.9-2.1-2.4-1.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <input id="link-input" type="url" placeholder="Вставьте ссылку на пост: https://t.me/канал/1234" autocomplete="off" required>
+      </div>
+      <button class="btn primary" id="link-go" type="submit">Сделать карточку</button>
+    </form>
+    <div class="onboarding hidden" id="onboarding"></div>
+
+    <div class="workspace">
+      <aside class="jobs panel">
+        <div class="panel-head"><h3>Задачи</h3></div>
+        <div class="jobs-list" id="jobs-list"><p class="muted pad">Пока пусто. Вставьте ссылку сверху.</p></div>
+      </aside>
+
+      <section class="feed panel">
+        <div class="panel-head">
+          <h3>Codex</h3>
+          <span class="run-state" id="run-state"></span>
+          <button class="btn ghost sm hidden" id="btn-stop">Остановить</button>
+        </div>
+        <div class="feed-body" id="feed">
+          <div class="empty">
+            <div class="empty-art">✦</div>
+            <p>Здесь будет видно, как Codex читает пост, ищет категорию и характеристики в справочниках Rozetka и собирает карточку.</p>
+          </div>
+        </div>
+        <form class="refine" id="refine-form">
+          <input id="refine-input" placeholder="Попросить Codex: «сделай название короче», «добавь цвет — серый»…" autocomplete="off" disabled>
+          <button class="btn sm" id="refine-go" disabled>Отправить</button>
+        </form>
+      </section>
+
+      <section class="draft panel" id="draft-panel">
+        <div class="panel-head"><h3>Карточка</h3><span class="muted" id="draft-state"></span></div>
+        <div class="draft-body" id="draft"><p class="muted pad">Черновик появится, когда Codex закончит.</p></div>
+        <div class="draft-actions">
+          <button class="btn ghost" id="btn-save" disabled>Сохранить</button>
+          <button class="btn" id="btn-check" disabled>Проверить</button>
+          <button class="btn primary" id="btn-send" disabled>Создать на Rozetka</button>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ===== Мои товары ===== -->
+  <section class="view" id="view-goods">
+    <div class="goods-bar">
+      <div class="seg" id="goods-status">
+        <button data-s="all" class="on">Все</button>
+        <button data-s="on-sale">Продаются</button>
+        <button data-s="moderation">На модерации</button>
+        <button data-s="errors">С ошибками</button>
+        <button data-s="not-available">Неактивные</button>
+      </div>
+      <input id="goods-search" class="search" placeholder="Поиск по загруженным…">
+      <span class="muted" id="goods-count"></span>
+    </div>
+    <div class="goods-grid" id="goods-grid"></div>
+    <div class="center"><button class="btn ghost hidden" id="goods-more">Показать ещё</button></div>
+    <h3 class="section-title">Созданы через Studio</h3>
+    <div class="history" id="history"></div>
+  </section>
+
+  <!-- ===== Настройки ===== -->
+  <section class="view" id="view-settings">
+    <div class="settings">
+      <div class="card">
+        <h3>Rozetka</h3>
+        <p class="muted">Логин и пароль менеджера кабинета продавца (лучше отдельного, с ролью «Контент», без двухфакторного входа). Пароль хранится зашифрованным только на этом компьютере.</p>
+        <label>Логин<input id="s-user" autocomplete="off"></label>
+        <label>Пароль<input id="s-pass" type="password" autocomplete="new-password" placeholder="••••••"></label>
+        <div class="row">
+          <button class="btn primary" id="s-login">Сохранить и проверить вход</button>
+          <span id="s-login-res" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Codex</h3>
+        <p class="muted">Codex — ИИ от OpenAI, который собирает карточку. Нужен аккаунт ChatGPT (Plus или выше) и приложение Codex либо Codex CLI.</p>
+        <div id="s-codex" class="kv"></div>
+        <div class="row">
+          <button class="btn" id="s-codex-login">Войти в Codex</button>
+          <button class="btn ghost" id="s-codex-refresh">Проверить снова</button>
+        </div>
+        <details>
+          <summary>Дополнительно</summary>
+          <label>Путь к codex.exe (если не нашёлся сам)<input id="s-codex-path" placeholder="C:\...\codex.exe"></label>
+          <label>Модель (пусто — как в Codex)<input id="s-codex-model" placeholder="например gpt-5.1-codex"></label>
+        </details>
+      </div>
+
+      <div class="card">
+        <h3>Цена и публикация</h3>
+        <div class="grid2">
+          <label>Наценка
+            <select id="s-mtype"><option value="percent">в процентах</option><option value="fixed">суммой, грн</option><option value="none">без наценки</option></select>
+          </label>
+          <label>Значение<input id="s-mval" type="number" min="0" step="1"></label>
+          <label>Округлять вверх до, грн<input id="s-round" type="number" min="1" step="1"></label>
+          <label>Пример<input id="s-example" disabled></label>
+        </div>
+        <label>Додатковий текст про доставку (ставится в каждый товар)<textarea id="s-delivery" rows="2"></textarea></label>
+        <label>Гарантия (пусто — не указывать)<input id="s-warranty" placeholder="например: 3 місяці гарантії від продавця"></label>
+        <label class="switch"><input type="checkbox" id="s-approve"><span></span>Сразу отправлять товар на модерацию</label>
+        <div class="row"><button class="btn primary" id="s-save">Сохранить</button><span id="s-save-res" class="muted"></span></div>
+      </div>
+
+      <div class="card">
+        <h3>Обновления</h3>
+        <div id="s-update" class="kv"></div>
+        <div class="row">
+          <button class="btn ghost" id="s-upd-check">Проверить</button>
+          <button class="btn primary hidden" id="s-upd-install">Обновить сейчас</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<dialog id="confirm">
+  <form method="dialog">
+    <h3 id="confirm-title"></h3>
+    <div id="confirm-body"></div>
+    <div class="row end">
+      <button class="btn ghost" value="no">Отмена</button>
+      <button class="btn primary" value="yes" id="confirm-yes">Да</button>
+    </div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Версия в коде совпадает с тегом
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $code = (Select-String -Path studio\updater.py -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value
+          if ($tag -ne $code) { throw "Тег $tag, а в studio/updater.py VERSION = $code" }
+
+      - name: Сборка
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Проверка exe
+        shell: pwsh
+        run: |
+          $env:RS_HOME = "$env:RUNNER_TEMP\rs-home"
+          $out = & dist\RozetkaStudio.exe lookup
+          if ($LASTEXITCODE -ne 2) { throw "exe не запускается: код $LASTEXITCODE" }
+
+      - name: Релиз
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/RozetkaStudio.exe dist/RozetkaStudio.exe.sha256 `
+            --title "Rozetka Studio ${{ github.ref_name }}" --generate-notes
