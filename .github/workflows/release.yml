@@ -34,6 +34,7 @@ jobs:
           $env:RS_HOME = "$env:RUNNER_TEMP\rs-home"
           $out = & dist\RozetkaStudio.exe lookup
           if ($LASTEXITCODE -ne 2) { throw "exe не запускается: код $LASTEXITCODE" }
+          exit 0
 
       - name: Релиз
         shell: pwsh
