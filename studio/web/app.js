@@ -47,7 +47,8 @@ function ago(ts) {
   if (s < 60) return "только что"; if (s < 3600) return Math.floor(s / 60) + " мин назад";
   if (s < 86400) return Math.floor(s / 3600) + " ч назад"; return new Date(ts * 1000).toLocaleDateString("ru-RU");
 }
-const STATUS = { new: "новая", fetching: "читаю пост", running: "Codex работает", ready: "черновик", failed: "ошибка", created: "создан", sending: "отправляю" };
+const STATUS = { new: "новая", queued: "в очереди", fetching: "читаю пост", running: "Codex работает", ready: "черновик", failed: "ошибка", created: "создан", sending: "отправляю" };
+const BUSY = ["queued", "fetching", "running", "sending"];
 const ALLOWED = new Set(["P", "UL", "OL", "LI", "B", "STRONG", "I", "EM", "BR", "H3", "H4", "SPAN"]);
 function safeHtml(html) {
   const doc = new DOMParser().parseFromString(`<div>${html || ""}</div>`, "text/html");
@@ -178,22 +179,32 @@ async function startJob(url, cond, fresh) {
 
 $("#link-form").onsubmit = async e => {
   e.preventDefault();
-  const url = $("#link-input").value.trim();
-  if (!url) return;
+  const raw = $("#link-input").value.trim();
+  if (!raw) return;
+  // можно вставить сразу несколько ссылок — каждая станет задачей, лишние подождут в очереди
+  const urls = [...new Set(raw.match(/(?:https?:\/\/)?t\.me\/[^\s,;]+/gi) || [raw])];
   if (!S.cond) {
     toast("Выберите состояние товара: Б/В, Відновлений, Уцінка или Новий", "err");
     $("#cond-pick").classList.add("shake"); setTimeout(() => $("#cond-pick").classList.remove("shake"), 600);
     return;
   }
   $("#link-go").disabled = true;
+  const added = [], failed = [], left = [];
   try {
-    const d = await startJob(url, S.cond, false);
-    if (!d) return;
-    $("#link-input").value = "";
+    for (const url of urls) {
+      try {
+        const d = await startJob(url, S.cond, false);
+        if (d) added.push(d.key); else left.push(url);  // отказались в диалоге — ссылка остаётся в поле
+      } catch (err) { left.push(url); failed.push(urls.length > 1 ? `${url}: ${err.message}` : err.message); }
+    }
+    $("#link-input").value = left.join(" ");  // в поле остаются только не взятые в работу ссылки
     await loadState();
-    selectJob(d.key, true);
-  } catch (err) { toast(err.message, "err"); }
-  finally { $("#link-go").disabled = false; }
+    const cur = S.jobs.find(x => x.key === S.sel);
+    // не уводить с задачи, за которой человек сейчас следит
+    if (added.length && (!cur || !BUSY.includes(cur.status))) selectJob(added[0], true);
+    else if (added.length) toast(added.length > 1 ? `Добавлено задач: ${added.length}` : "Задача добавлена — она в списке слева", "ok");
+    if (failed.length) toast(failed.join("\n"), "err");
+  } finally { $("#link-go").disabled = false; }
 };
 
 async function selectJob(key, fresh) {
@@ -227,21 +238,23 @@ async function poll(withDraft) {
     const j = S.jobs.find(x => x.key === key);
     if (j && (j.status !== d.job.status || j.title !== d.job.title)) { Object.assign(j, d.job); renderJobs(); }
   } catch (e) { /* сеть моргнула — попробуем ещё */ }
-  const running = S.job && ["fetching", "running"].includes(S.job.status);
+  const running = S.job && ["queued", "fetching", "running"].includes(S.job.status);
   S.pollT = setTimeout(() => poll(false), running ? 800 : 4000);
 }
 
 function renderRunState() {
   const j = S.job || {};
-  const running = ["fetching", "running", "sending"].includes(j.status);
+  const running = BUSY.includes(j.status);
   $("#draft").classList.toggle("locked", running);
   const rs = $("#run-state");
-  rs.className = "run-state" + (running ? " on" : "");
-  rs.textContent = running ? (j.status === "fetching" ? "читаю пост…" : "работает…") : (STATUS[j.status] || "");
-  $("#btn-stop").classList.toggle("hidden", !running);
+  rs.className = "run-state" + (running && j.status !== "queued" ? " on" : "");
+  rs.textContent = j.status === "queued" ? `в очереди${j.queue_pos ? ` — ${j.queue_pos}-я` : ""}`
+    : running ? (j.status === "fetching" ? "читаю пост…" : "работает…") : (STATUS[j.status] || "");
+  $("#btn-stop").classList.toggle("hidden", !running || j.status === "sending");
+  $("#btn-stop").textContent = j.status === "queued" ? "Убрать из очереди" : "Остановить";
   $("#btn-redo").classList.toggle("hidden", running || !S.sel);
   $("#btn-del").classList.toggle("hidden", running || !S.sel);
-  const canRefine = !running && !!j.thread_id && !S.busy;
+  const canRefine = !running && !!j.thread_id;
   $("#refine-input").disabled = !canRefine; $("#refine-go").disabled = !canRefine;
   $("#draft-state").textContent = j.created ? `${j.created.updated ? "обновлён" : "создан"} · item_id ${j.created.item_id ?? ""}`
     : j.target_item_id ? `перезаполняю товар ${j.target_item_id}` : (S.dirty ? "есть правки" : "");
@@ -291,7 +304,7 @@ $("#refine-form").onsubmit = async e => {
     if (S.dirty) await saveDraft(true);
     await api("/api/refine", { key: S.sel, text });
     $("#refine-input").value = "";
-    S.job.status = "running"; renderRunState(); poll(false);
+    S.job.status = "queued"; renderRunState(); poll(false);  // сервер сам переведёт в running, когда освободится место
   } catch (err) { toast(err.message, "err"); }
 };
 
@@ -519,6 +532,11 @@ function renderSettings() {
   $("#s-approve").checked = !!s.is_approve;
   $("#s-codex-path").value = s.codex_path || "";
   $("#s-codex-model").value = s.codex_model || "";
+  $("#s-parallel").value = String(s.parallel || 2);
+  $("#s-parallel").onchange = async () => {
+    try { await api("/api/settings", { parallel: Number($("#s-parallel").value) }); toast("Сохранено", "ok"); await loadState(); }
+    catch (e) { toast(e.message, "err"); }
+  };
   renderExample(); renderCodexKv(); renderUpdateKv();
 }
 function renderExample() {
@@ -596,7 +614,7 @@ $("#chip-codex").onclick = () => showTab("settings");
 /* ---------- старт ---------- */
 (async () => {
   await loadState();
-  const first = S.jobs.find(j => ["fetching", "running"].includes(j.status)) || S.jobs[0];
+  const first = S.jobs.find(j => ["fetching", "running", "queued"].includes(j.status)) || S.jobs[0];
   if (first) selectJob(first.key);
   loadCodex(false);
   loadUpdate(false);

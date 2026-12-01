@@ -150,6 +150,7 @@ label > input, label > select, label > textarea { margin-top: 5px; color: var(--
 .job .k { font-size: 11.5px; color: var(--muted); margin-top: 2px; display: flex; gap: 6px; align-items: center; }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--panel2); border: 1px solid var(--line); white-space: nowrap; }
 .pill.running, .pill.fetching { color: var(--blue); border-color: rgba(90,169,255,.4); }
+.pill.queued { color: var(--muted); border-style: dashed; }
 .pill.ready { color: var(--amber); border-color: rgba(240,180,41,.4); }
 .pill.created { color: var(--green2); border-color: rgba(25,196,99,.45); }
 .pill.failed { color: var(--red); border-color: rgba(240,82,82,.4); }

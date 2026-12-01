@@ -1,7 +1,7 @@
 """Задачи «пост → товар»: скачать пост, прогнать Codex, держать черновик, проверить и создать на Rozetka.
 
 Состояние задачи в work/<key>/: post.json, job.json, events.jsonl, draft.json, фото.
-Codex одновременно работает только в одной задаче.
+Сколько задач Codex ведёт одновременно и кто ждёт в очереди — решает scheduler.py.
 """
 import base64
 import json
@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import codex_runner, condition, config, photos, prompt, rozetka_api, telegram
+from . import codex_runner, condition, config, photos, prompt, rozetka_api, scheduler, telegram
 
 _lock = threading.RLock()
 
@@ -23,7 +23,7 @@ class AlreadyCreated(RuntimeError):
         super().__init__("Товар по этому посту уже создавали на Rozetka")
         self.info = info
 _jobs = {}
-_active = {"key": None, "run": None}
+BUSY = ("queued", "fetching", "running", "sending")  # задачу нельзя трогать
 log = print  # main.py подменяет на красивый вывод в консоль
 
 
@@ -31,7 +31,7 @@ class Job:
     def __init__(self, key, url):
         self.key, self.url = key, url
         self.dir = config.WORK / key
-        self.status = "new"            # new | fetching | running | ready | failed | created
+        self.status = "new"            # new | queued | fetching | running | ready | failed | created | sending
         self.error = None
         self.thread_id = None
         self.events = []
@@ -41,6 +41,7 @@ class Job:
         self.condition = None          # used | refurb | markdown | new — см. condition.py
         self.mode = None               # None — новый товар; "update" — перезаполнить target_item_id; "new" — создать ещё раз
         self.target_item_id = None
+        self.prev_status = None        # статус до правки Codex — вернуть, если правку отменили
         self.started_at = time.time()
         self.updated_at = time.time()
 
@@ -51,6 +52,7 @@ class Job:
                 "thread_id": self.thread_id, "usage": self.usage, "created": self.created,
                 "condition": self.condition, "mode": self.mode, "target_item_id": self.target_item_id,
                 "started_at": self.started_at, "updated_at": self.updated_at,
+                "queue_pos": scheduler.position(self.key) if self.status == "queued" else None,
                 "title": d.get("name_ua") or (self.post or {}).get("text", "")[:80],
                 "photo": (self.post or {}).get("photos", [None])[0] if (self.post or {}).get("photos") else None}
 
@@ -95,8 +97,10 @@ def _load_existing():
             continue
         j = Job(m["key"], m.get("url"))
         j.status = m.get("status", "failed")
-        if j.status in ("fetching", "running"):
-            j.status, j.error = "failed", "Программа была закрыта во время работы"
+        if j.status == "sending":
+            j.status, j.error = "ready", "Программа закрылась во время отправки — проверьте в кабинете Rozetka, создан ли товар"
+        elif j.status in BUSY:
+            j.status, j.error = ("ready" if j.draft() else "failed"), "Программа была закрыта во время работы"
         j.error = j.error or m.get("error")
         j.thread_id, j.usage, j.created = m.get("thread_id"), m.get("usage"), m.get("created")
         j.condition, j.mode, j.target_item_id = m.get("condition"), m.get("mode"), m.get("target_item_id")
@@ -133,7 +137,7 @@ def get(key):
 
 
 def busy():
-    return _active["key"]
+    return scheduler.busy()
 
 
 # ---------- цена ----------
@@ -211,11 +215,12 @@ def _run_codex(job, text, images=(), resume=False):
     cfg = config.load()
     run = codex_runner.CodexRun(cfg, job.dir, text, job.add_event, images=images,
                                 resume_thread=job.thread_id if resume else None)
-    _active.update(key=job.key, run=run)
+    if not scheduler.set_run(job.key, run):
+        raise RuntimeError("Остановлено.")
     try:
         ok = run.run()
     finally:
-        _active["run"] = None  # key снимает work() после _after_codex: пока качаются фото, Codex «занят»
+        scheduler.set_run(job.key, None)  # место в очереди держится до конца work(): ещё качаются фото
     if run.thread_id:
         job.thread_id = run.thread_id
     return ok
@@ -275,7 +280,7 @@ def start(url, fresh=False, cond=None, mode=None):
         raise ValueError("Неизвестный режим")
     with _lock:
         job = _jobs.get(key)
-        if job and job.status in ("fetching", "running"):
+        if job and job.status in ("queued", "fetching", "running"):
             return job
         if job and job.status == "ready" and not fresh:
             return job  # черновик уже есть — не затираем правки; переделать можно просьбой к Codex
@@ -288,10 +293,8 @@ def start(url, fresh=False, cond=None, mode=None):
         if info and mode == "update" and not info["item_id"]:
             raise ValueError("Номер старого товара неизвестен — перезаполнить нельзя, только создать новый")
     with _lock:
-        if _active["key"]:
-            raise RuntimeError(f"Codex уже занят задачей {_active['key']} — дождитесь или остановите её")
         job = _jobs.get(key)
-        if job and job.status in ("fetching", "running", "sending"):
+        if job and job.status in BUSY:
             raise RuntimeError("Задача по этому посту сейчас в работе")
         job = Job(key, url)
         job.condition = cond
@@ -303,12 +306,13 @@ def start(url, fresh=False, cond=None, mode=None):
                 if f.is_file():
                     f.unlink()
         _jobs[key] = job
-        job.status = "fetching"
-        _active["key"] = key
+        job.status = "queued"
         job.save()
 
     def work():
         try:
+            job.status = "fetching"
+            job.save()
             log(f"{key}: читаю пост")
             job.add_event({"kind": "status", "text": "Читаю пост в Telegram…"})
             job.post = telegram.fetch(job.url, job.dir)
@@ -327,45 +331,58 @@ def start(url, fresh=False, cond=None, mode=None):
             job.add_event({"kind": "error", "text": str(e)})
             job.save()
             log(f"{key}: ошибка — {e}")
-        finally:
-            with _lock:
-                if _active["key"] == key and _active["run"] is None:
-                    _active["key"] = None
 
-    threading.Thread(target=work, daemon=True).start()
+    _enqueue(job, work)
     return job
+
+
+def _idle_status(job):
+    """Куда вернуть задачу, если ход Codex отменили или он упал: в прежний статус (например «создан»)."""
+    prev = getattr(job, "prev_status", None)
+    return prev if prev in ("ready", "created", "failed") else ("ready" if job.draft() else "failed")
+
+
+def _enqueue(job, work):
+    try:
+        queued_now = not scheduler.submit(job.key, work)
+    except Exception as e:  # иначе задача навсегда осталась бы «в очереди», которой нет
+        job.status, job.error = _idle_status(job), str(e)
+        job.save()
+        raise
+    if queued_now:
+        n = scheduler.position(job.key)
+        job.add_event({"kind": "status", "text": f"В очереди{f' — {n}-я' if n else ''}: Codex занят другими постами"})
+        log(f"{job.key}: в очереди")
 
 
 def refine(key, request):
     job = get(key)
     with _lock:
-        if _active["key"]:
-            raise RuntimeError("Codex сейчас занят")
         if not job.thread_id:
             raise RuntimeError("У задачи нет сессии Codex — запустите заново")
         if job.status == "created" and not job.target_item_id:
             raise RuntimeError("Товар уже создан на Rozetka — нажмите «Сделать заново» и выберите «Перезаполнить»")
-        if job.status in ("fetching", "running", "sending"):
+        if job.status in BUSY:
             raise RuntimeError("Задача сейчас в работе")
-        _active["key"] = key
-        job.status = "running"
+        job.prev_status = job.status
+        job.status = "queued"
         job.save()
     job.add_event({"kind": "user", "text": request})
 
     def work():
         try:
+            job.status = "running"
+            job.save()
             ok = _run_codex(job, prompt.refine(request), resume=True)
             _after_codex(job, ok)
         except Exception as e:
-            job.status, job.error = "ready" if job.draft() else "failed", str(e)
+            job.status, job.error = _idle_status(job), str(e)
             job.add_event({"kind": "error", "text": str(e)})
             job.save()
         finally:
-            with _lock:
-                if _active["key"] == key and _active["run"] is None:
-                    _active["key"] = None
+            job.prev_status = None
 
-    threading.Thread(target=work, daemon=True).start()
+    _enqueue(job, work)
 
 
 def _already_created(url):
@@ -379,7 +396,7 @@ def delete(key):
         job = _jobs.get(key)
         if job is None:
             raise KeyError(key)
-        if _active["key"] == key or job.status in ("fetching", "running", "sending"):
+        if scheduler.is_active(key) or scheduler.is_queued(key) or job.status in BUSY:
             raise RuntimeError("Задача сейчас в работе — дождитесь или остановите её")
         if job.dir.resolve().parent != config.WORK.resolve():
             raise RuntimeError("Странный путь задачи — не удаляю")
@@ -393,14 +410,21 @@ def delete(key):
 
 
 def cancel(key):
-    run = _active.get("run")
-    if _active.get("key") == key and run:
-        run.cancel()
+    """Остановить Codex или убрать задачу из очереди, если она ещё не началась."""
+    job = get(key)
+    if scheduler.dequeue(key):
+        job.status = _idle_status(job)
+        job.prev_status = None
+        job.error = None if job.draft() else "Убрано из очереди"
+        job.add_event({"kind": "error", "text": "Убрано из очереди."})
+        job.save()
+        return
+    scheduler.cancel(key)
 
 
 def save_draft(key, d):
     job = get(key)
-    if job.status == "running":
+    if job.status in BUSY:
         raise RuntimeError("Codex сейчас правит черновик — подождите")
     job.write_draft(finalize_draft(job, d, config.load()))
     job.save()
@@ -412,8 +436,8 @@ def set_condition(key, code, draft=None):
     c = condition.get(code)
     job = get(key)
     with _lock:
-        if _active["key"] or job.status in ("fetching", "running", "sending"):
-            raise RuntimeError("Codex сейчас занят — подождите")
+        if job.status in BUSY:
+            raise RuntimeError("Codex сейчас правит эту карточку — подождите")
         if job.status == "created" and not job.target_item_id:
             raise RuntimeError("Товар уже создан — смените состояние через «Сделать заново»")
         d = draft or job.draft()
@@ -482,7 +506,7 @@ def send(key):
     """Создать товар на Rozetka или (режим update) перезаписать уже созданный."""
     job = get(key)
     with _lock:
-        if job.status in ("running", "fetching", "sending"):
+        if job.status in BUSY:
             raise RuntimeError("Задача сейчас занята")
         updating = bool(job.target_item_id)
         if not updating and (job.status == "created" or job.created or (_already_created(job.url) and job.mode != "new")):

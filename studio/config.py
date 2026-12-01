@@ -12,6 +12,7 @@ import ctypes.wintypes as wt
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 HOME = Path(os.environ.get("RS_HOME") or Path(os.environ.get("APPDATA", Path.home())) / "RozetkaStudio")
@@ -31,6 +32,7 @@ DEFAULTS = {
     "is_approve": False,           # сразу отправлять на модерацию
     "codex_path": "",              # пусто — найти автоматически
     "codex_model": "",             # пусто — модель из настроек Codex
+    "parallel": 2,                 # сколько постов Codex ведёт одновременно (1–4), остальные в очереди
     "port": 8765,
 }
 
@@ -85,7 +87,14 @@ def save(cfg: dict) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(CONFIG_FILE)
+    for attempt in range(5):  # Windows не даёт заменить файл, пока его читает другой поток
+        try:
+            tmp.replace(CONFIG_FILE)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def set_password(cfg: dict, password: str) -> None:

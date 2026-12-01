@@ -31,7 +31,7 @@
     <form class="linkbar" id="link-form">
       <div class="linkbox">
         <svg viewBox="0 0 24 24" class="ico"><path d="M21.5 4.5 2.8 11.7c-1 .4-1 1.6.1 1.9l4.6 1.4 1.8 5.6c.3.9 1.4 1.1 2 .4l2.6-2.6 4.8 3.5c.8.6 1.9.1 2.1-.8L23.9 6c.3-1.2-.9-2.1-2.4-1.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-        <input id="link-input" type="url" placeholder="Вставьте ссылку на пост: https://t.me/канал/1234" autocomplete="off" required>
+        <input id="link-input" type="text" placeholder="Ссылка на пост: https://t.me/канал/1234 — можно сразу несколько через пробел" autocomplete="off" required>
       </div>
       <button class="btn primary" id="link-go" type="submit">Сделать карточку</button>
       <div class="cond-pick" id="cond-pick"></div>
@@ -117,6 +117,10 @@
           <button class="btn" id="s-codex-login">Войти в Codex</button>
           <button class="btn ghost" id="s-codex-refresh">Проверить снова</button>
         </div>
+        <label>Сколько постов Codex делает одновременно (остальные ждут в очереди)
+          <select id="s-parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+        </label>
+        <p class="muted">Больше — быстрее, но каждый пост тратит лимиты подписки ChatGPT. Обычно хватает 2.</p>
         <details>
           <summary>Дополнительно</summary>
           <label>Путь к codex.exe (если не нашёлся сам)<input id="s-codex-path" placeholder="C:\...\codex.exe"></label>

@@ -1,5 +1,6 @@
 """Тексты заданий для Codex."""
 import sys
+import threading
 from pathlib import Path
 
 
@@ -14,7 +15,12 @@ def lookup_command():
     dst = config.WORK / "lookup.ps1"
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not dst.exists() or dst.read_bytes() != src.read_bytes():
-        dst.write_bytes(src.read_bytes())
+        tmp = dst.with_name(f"lookup.{threading.get_ident()}.tmp")  # несколько задач стартуют одновременно
+        tmp.write_bytes(src.read_bytes())
+        try:
+            tmp.replace(dst)
+        except PermissionError:  # другой поток как раз положил тот же файл
+            tmp.unlink(missing_ok=True)
     return f'powershell -NoProfile -ExecutionPolicy Bypass -File "{dst}"'
 
 

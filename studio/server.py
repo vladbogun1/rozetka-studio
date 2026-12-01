@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import codex_runner, config, jobs, photos, rozetka_api, updater
+from . import codex_runner, config, jobs, photos, rozetka_api, scheduler, updater
 
 if getattr(sys, "frozen", False):
     WEB = Path(sys._MEIPASS) / "studio" / "web"
@@ -149,9 +149,14 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/settings":
                 cfg = config.load()
                 for k in ("rozetka_username", "markup_type", "markup_value", "round_to", "warranty",
-                          "delivery_text", "is_approve", "codex_path", "codex_model"):
+                          "delivery_text", "is_approve", "codex_path", "codex_model", "parallel"):
                     if k in b:
                         cfg[k] = b[k]
+                if "parallel" in b:
+                    try:
+                        cfg["parallel"] = max(1, min(scheduler.MAX_LIMIT, int(b["parallel"])))
+                    except (TypeError, ValueError):
+                        raise ValueError("Число одновременных постов — от 1 до 4")
                 if b.get("rozetka_password"):
                     config.set_password(cfg, b["rozetka_password"])
                 config.save(cfg)
@@ -159,6 +164,8 @@ class Handler(BaseHTTPRequestHandler):
                     config.TOKEN_FILE.unlink(missing_ok=True)
                 if "codex_path" in b:
                     _codex_cache["data"] = None
+                if "parallel" in b:
+                    scheduler.kick()  # лимит подняли — ждущие посты стартуют сразу
                 return self._ok({"settings": config.public(cfg)})
             if p == "/api/rozetka/login":
                 return self._ok({"market": rozetka_api.login()})
@@ -194,9 +201,18 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=_install_update, daemon=True).start()
                 return self._ok()
             if p == "/api/lookup":
+                # ошибки справочников — с кодом 200: PowerShell 5.1 теряет тело ответа с ошибкой,
+                # и Codex увидел бы пустую строку вместо причины
+                params = b.get("params") or {}
                 if b["kind"] == "page":  # картинки со страницы производителя (у Codex в песочнице HTTPS не работает)
-                    return self._ok({"rows": photos.page_images((b.get("params") or {}).get("url"))})
-                return self._ok({"rows": rozetka_api.lookup(b["kind"], b.get("params") or {})})
+                    try:
+                        return self._ok({"rows": photos.page_images(params.get("url"))})
+                    except (ValueError, RuntimeError) as e:
+                        return self._err(f"{e}. Попробуй другую официальную страницу этой модели", 200)
+                try:
+                    return self._ok({"rows": rozetka_api.lookup(b["kind"], params)})
+                except (rozetka_api.RozetkaError, ValueError, KeyError) as e:
+                    return self._err(e, 200)
             return self._err("не найдено", 404)
         except jobs.AlreadyCreated as e:
             return self._err(e, 409, already=e.info)
