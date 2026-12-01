@@ -4,13 +4,14 @@
 """
 import json
 import mimetypes
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import codex_models, codex_runner, config, jobs, photos, rozetka_api, scheduler, updater
+from . import codex_models, codex_runner, config, hotline, icecat, jobs, photos, rozetka_api, scheduler, updater
 
 if getattr(sys, "frozen", False):
     WEB = Path(sys._MEIPASS) / "studio" / "web"
@@ -153,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             b = self._body()
             if p == "/api/settings":
                 cfg = config.load()
-                for k in ("rozetka_username", "markup_type", "markup_value", "round_to", "warranty",
+                for k in ("rozetka_username", "markup_type", "markup_value", "round_to", "round_99", "warranty",
                           "delivery_text", "is_approve", "codex_path", "codex_model", "parallel"):
                     if k in b:
                         cfg[k] = b[k]
@@ -209,6 +210,17 @@ class Handler(BaseHTTPRequestHandler):
                 # ошибки справочников — с кодом 200: PowerShell 5.1 теряет тело ответа с ошибкой,
                 # и Codex увидел бы пустую строку вместо причины
                 params = b.get("params") or {}
+                if b["kind"] == "photos":  # фото модели из каталога Hotline — основной источник
+                    try:
+                        return self._ok({"rows": hotline.find(params.get("query"))})
+                    except (ValueError, RuntimeError) as e:
+                        return self._err(f"{e}. Попробуй страницу производителя: page url=…", 200)
+                if b["kind"] == "icecat":  # официальные фото по бренду и артикулу — запасной международный каталог
+                    try:
+                        mpns = [m for m in re.split(r"[,;\s]+", params.get("mpn") or "") if m]
+                        return self._ok({"rows": icecat.find(params.get("brand"), mpns)})
+                    except (ValueError, RuntimeError) as e:
+                        return self._err(f"{e}. Попробуй страницу производителя: page url=…", 200)
                 if b["kind"] == "page":  # картинки со страницы производителя (у Codex в песочнице HTTPS не работает)
                     try:
                         return self._ok({"rows": photos.page_images(params.get("url"))})

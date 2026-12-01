@@ -138,7 +138,8 @@
             <select id="s-mtype"><option value="percent">в процентах</option><option value="fixed">суммой, грн</option><option value="none">без наценки</option></select>
           </label>
           <label>Значение<input id="s-mval" type="number" min="0" step="1"></label>
-          <label>Округлять вверх до, грн<input id="s-round" type="number" min="1" step="1"></label>
+          <label class="check"><input id="s-round99" type="checkbox"> Цена на …99 (вверх до ближайшей)</label>
+          <label>Иначе округлять вверх до, грн<input id="s-round" type="number" min="1" step="1"></label>
           <label>Пример<input id="s-example" disabled></label>
         </div>
         <label>Додатковий текст про доставку (ставится в каждый товар)<textarea id="s-delivery" rows="2"></textarea></label>

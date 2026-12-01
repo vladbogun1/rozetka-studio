@@ -149,12 +149,16 @@ def compute_price(supplier_price, cfg):
         p = float(str(supplier_price).replace(" ", "").replace(" ", "").replace(",", "."))
     except ValueError:
         return None
+    if p <= 0:
+        return None
     t, v = cfg.get("markup_type"), float(cfg.get("markup_value") or 0)
     if t == "percent":
         p = p * (1 + v / 100)
     elif t == "fixed":
         p = p + v
     p = round(p, 4)  # 85000 * 1.1 = 93500.00000000001 — иначе ceil уводит на шаг выше
+    if cfg.get("round_99", True):  # ближайшее «…99» не ниже цены: 93 410 → 93 499, 93 500 → 93 599
+        return int(math.ceil((p + 1) / 100) * 100 - 1)
     step = int(cfg.get("round_to") or 1)
     return int(math.ceil(p / step) * step) if step > 1 else int(round(p))
 

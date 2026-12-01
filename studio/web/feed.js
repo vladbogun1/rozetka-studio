@@ -39,6 +39,18 @@ const Feed = (() => {
       if (lk.kind === "categories") return ["🗂️", `Ищу категорию ${t}` + found(ev)];
       if (lk.kind === "producers") return ["🏷️", `Ищу бренд ${t}` + found(ev)];
       if (lk.kind === "series") return ["🔖", `Ищу серию ${t}` + found(ev)];
+      if (lk.kind === "icecat") {
+        const r = ev.exit_code == null ? null : rowsOf(ev.output);
+        const res = !r ? "" : r.length ? ` · нашлось ${r[0].images.length} фото` : " · не нашлось";
+        return ["🖼️", `Ищу фото в Icecat: ${lk.args.brand || ""} ${lk.args.mpn || ""}`.trim() + res];
+      }
+      if (lk.kind === "photos") {
+        const q = lk.args.query || c.replace(/^.*?lookup(?:\.ps1)?[\\"']*\s+photos\s*/i, "").replace(/[\\"']/g, "").trim();
+        const r = ev.exit_code == null ? null : rowsOf(ev.output);
+        const exact = r ? r.filter(x => x && x.match === "exact").length : 0;
+        const res = !r ? "" : exact ? ` · точных совпадений ${exact}` : r.length ? " · только похожие" : " · не нашлось";
+        return ["🖼️", `Ищу фото в каталоге Hotline: ${q}` + res];
+      }
       if (lk.kind === "page") {
         let host = ""; try { host = new URL(lk.args.url).hostname.replace(/^www\./, ""); } catch (e) { /* пусто */ }
         return ["🖼️", `Ищу фото на ${host || "странице"}` + found(ev)];

@@ -314,6 +314,7 @@ function calcPrice(sp) {
   let p = Number(sp); const v = Number(s.markup_value || 0);
   if (s.markup_type === "percent") p *= 1 + v / 100; else if (s.markup_type === "fixed") p += v;
   p = Math.round(p * 10000) / 10000;   // 85000 * 1.1 = 93500.00000000001
+  if (s.round_99 !== false) return Math.ceil((p + 1) / 100) * 100 - 1;   // ближайшее «…99» не ниже цены
   const step = Number(s.round_to || 1);
   return step > 1 ? Math.ceil(p / step) * step : Math.round(p);
 }
@@ -354,7 +355,7 @@ function renderDraft() {
       <span class="arrow">→</span>
       <label class="price-big">Цена на Rozetka<input type="number" data-k="price" value="${esc(d.price ?? "")}"></label>
     </div>
-    <div class="price-note">${d._price_manual ? `цена введена вручную · <a href="#" id="price-auto" style="color:var(--green2)">считать по наценке</a>` : `наценка ${esc(markupText())}, округление до ${esc(S.settings.round_to)} ₴ — меняется в «Настройках»`}</div>
+    <div class="price-note">${d._price_manual ? `цена введена вручную · <a href="#" id="price-auto" style="color:var(--green2)">считать по наценке</a>` : `наценка ${esc(markupText())}, ${S.settings.round_99 !== false ? "цена на …99" : "округление до " + esc(S.settings.round_to) + " ₴"} — меняется в «Настройках»`}</div>
 
     <div class="grid2">
       <label>Состояние<select id="d-cond">${d._condition ? "" : `<option value="" selected disabled>— выберите —</option>`}${CONDS.map(([v, t]) => `<option value="${v}" ${(d._condition || "") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -527,6 +528,8 @@ function renderSettings() {
   $("#s-mtype").value = s.markup_type || "percent";
   $("#s-mval").value = s.markup_value ?? 0;
   $("#s-round").value = s.round_to ?? 100;
+  $("#s-round99").checked = s.round_99 !== false;
+  $("#s-round").disabled = $("#s-round99").checked;
   $("#s-warranty").value = s.warranty || "";
   $("#s-delivery").value = s.delivery_text || "";
   $("#s-approve").checked = !!s.is_approve;
@@ -564,12 +567,13 @@ function fillCodexModels(current) {
   }
 }
 function renderExample() {
-  const tmp = { markup_type: $("#s-mtype").value, markup_value: $("#s-mval").value, round_to: $("#s-round").value };
+  const tmp = { markup_type: $("#s-mtype").value, markup_value: $("#s-mval").value, round_to: $("#s-round").value, round_99: $("#s-round99").checked };
   const saved = S.settings; S.settings = { ...saved, ...tmp };
   $("#s-example").value = `10 000 ₴ → ${money(calcPrice(10000))}`;
   S.settings = saved;
 }
-["#s-mtype", "#s-mval", "#s-round"].forEach(id => $(id).addEventListener("input", renderExample));
+["#s-mtype", "#s-mval", "#s-round", "#s-round99"].forEach(id => $(id).addEventListener("input", renderExample));
+$("#s-round99").addEventListener("change", () => { $("#s-round").disabled = $("#s-round99").checked; });
 function renderCodexKv() {
   const c = S.codex;
   $("#s-codex").innerHTML = !c ? "<dt>…</dt><dd></dd>" : c.found
@@ -602,7 +606,7 @@ $("#s-login").onclick = async () => {
 $("#s-save").onclick = async () => {
   try {
     S.settings = (await api("/api/settings", {
-      markup_type: $("#s-mtype").value, markup_value: Number($("#s-mval").value || 0), round_to: Number($("#s-round").value || 1),
+      markup_type: $("#s-mtype").value, markup_value: Number($("#s-mval").value || 0), round_to: Number($("#s-round").value || 1), round_99: $("#s-round99").checked,
       warranty: $("#s-warranty").value.trim(), delivery_text: $("#s-delivery").value.trim(), is_approve: $("#s-approve").checked,
       codex_path: $("#s-codex-path").value.trim(), codex_model: $("#s-codex-model").value.trim(),
     })).settings;
