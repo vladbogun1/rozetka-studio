@@ -34,6 +34,7 @@
         <input id="link-input" type="url" placeholder="Вставьте ссылку на пост: https://t.me/канал/1234" autocomplete="off" required>
       </div>
       <button class="btn primary" id="link-go" type="submit">Сделать карточку</button>
+      <div class="cond-pick" id="cond-pick"></div>
     </form>
     <div class="onboarding hidden" id="onboarding"></div>
 
@@ -156,12 +157,10 @@
   <form method="dialog">
     <h3 id="confirm-title"></h3>
     <div id="confirm-body"></div>
-    <div class="row end">
-      <button class="btn ghost" value="no">Отмена</button>
-      <button class="btn primary" value="yes" id="confirm-yes">Да</button>
-    </div>
+    <div class="row end" id="confirm-btns"></div>
   </form>
 </dialog>
+<script src="feed.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

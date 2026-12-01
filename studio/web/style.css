@@ -316,3 +316,60 @@ dialog #confirm-body { margin-top: 10px; font-size: 13.5px; }
 
 .draft-body.locked{opacity:.55;pointer-events:none}
 .btn.danger:hover{color:var(--red);border-color:var(--red)}
+
+/* ---- состояние товара в строке ссылки ---- */
+.linkbar { flex-wrap: wrap; }
+.cond-pick { flex-basis: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cond-pick .lbl { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
+.cond-pick button {
+  border: 1px solid var(--line2); background: var(--panel); color: var(--text); padding: 6px 14px; border-radius: 999px;
+  cursor: pointer; font: inherit; font-size: 13px; transition: background .15s, border-color .15s;
+}
+.cond-pick button:hover { border-color: var(--green); }
+.cond-pick button.on { background: var(--green-soft); border-color: var(--green); color: var(--green2); font-weight: 600; }
+.cond-pick.shake { animation: shake .5s; }
+@keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+
+/* ---- лента: блок шагов запуска ---- */
+.run { border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); animation: rise .25s ease; }
+.run > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-height: 44px;
+}
+.run > summary::-webkit-details-marker { display: none; }
+.run-ico { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 12px; font-weight: 700; }
+.run.done .run-ico { background: var(--green-soft); color: var(--green2); }
+.run.fail .run-ico { background: rgba(240,82,82,.12); color: var(--red); }
+.run .cur { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; }
+.run .cur .pop { display: inline-block; animation: pop .35s cubic-bezier(.2,.9,.3,1.2); }
+.run.done .cur, .run.fail .cur { font-weight: 600; }
+@keyframes pop { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+.run .cnt { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.run .chev { color: var(--muted); transition: transform .2s; font-size: 16px; }
+.run[open] .chev { transform: rotate(90deg); }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--green2); border-right-color: transparent; animation: spin .8s linear infinite; display: inline-block; }
+.spin.sm { width: 11px; height: 11px; }
+.steps { list-style: none; margin: 0; padding: 4px 8px 8px 14px; border-top: 1px solid var(--line); max-height: 420px; overflow: auto; }
+.step { position: relative; padding-left: 16px; }
+.step::before { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: var(--line2); }
+.step::after { content: ""; position: absolute; left: 0; top: 13px; width: 7px; height: 7px; border-radius: 50%; background: var(--line2); }
+.step.ok::after { background: var(--green); } .step.bad::after { background: var(--red); } .step.run::after { background: var(--blue); }
+.step .sh, .step summary { display: flex; align-items: center; gap: 8px; padding: 6px 6px; font-size: 13px; border-radius: 8px; }
+.step summary { list-style: none; cursor: pointer; }
+.step summary::-webkit-details-marker { display: none; }
+.step summary:hover { background: var(--bg2); }
+.step summary .st::after { content: " ›"; color: var(--muted); }
+.step .si { width: 18px; text-align: center; flex: none; }
+.step .st { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step .x { font-size: 12px; } .step .x.ok { color: var(--green2); } .step .x.bad { color: var(--red); }
+.step .sd { margin: 2px 0 8px 26px; font-size: 12.5px; color: var(--muted); }
+.step .sd p { margin: 0; white-space: pre-wrap; }
+.step .sd .raw-cmd { font: 11.5px/1.4 var(--mono); opacity: .75; margin-bottom: 4px; word-break: break-all; }
+.step .sd pre { margin: 0; padding: 8px 10px; background: var(--bg2); border-radius: 8px; max-height: 220px; overflow: auto; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
+.ev-stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; padding: 2px 4px; color: var(--text); }
+.ev-stats span { white-space: nowrap; }
+.ev-warn details, .ev-err details { margin-top: 4px; }
+.ev-warn pre, .ev-err pre { white-space: pre-wrap; font: 11.5px/1.4 var(--mono); margin: 4px 0 0; color: var(--muted); }
+
+/* ---- карточка: откуда фото ---- */
+.d-photo .src { position: absolute; bottom: 4px; right: 4px; font-size: 10px; background: rgba(0,0,0,.6); color: #fff; border-radius: 5px; padding: 0 4px; }
+.d-photo .src.tg { background: rgba(42,140,220,.75); }

@@ -20,7 +20,7 @@ async function api(path, body) {
   let r;
   try { r = await fetch(path, opt); } catch (e) { throw new Error("Программа не отвечает — окно консоли закрыто?"); }
   const data = await r.json().catch(() => ({ ok: false, error: "Странный ответ сервера" }));
-  if (!data.ok) throw new Error(data.error || "Ошибка");
+  if (!data.ok) { const err = new Error(data.error || "Ошибка"); err.data = data; throw err; }
   return data;
 }
 let toastT;
@@ -29,11 +29,17 @@ function toast(msg, kind = "") {
   t.textContent = msg; t.className = "toast show " + kind;
   clearTimeout(toastT); toastT = setTimeout(() => t.className = "toast", kind === "err" ? 7000 : 3500);
 }
-function confirmBox(title, html, yes = "Да") {
+/* buttons: [[value, label, "primary"|"ghost"|""]]; возвращает value нажатой кнопки или "" (Esc/Отмена) */
+function choiceBox(title, html, buttons) {
   const d = $("#confirm");
-  $("#confirm-title").textContent = title; $("#confirm-body").innerHTML = html; $("#confirm-yes").textContent = yes;
-  d.showModal();
-  return new Promise(res => d.addEventListener("close", () => res(d.returnValue === "yes"), { once: true }));
+  $("#confirm-title").textContent = title; $("#confirm-body").innerHTML = html;
+  $("#confirm-btns").innerHTML = [["", "Отмена", "ghost"], ...buttons]
+    .map(([v, t, c]) => `<button class="btn ${c || ""}" value="${esc(v)}">${esc(t)}</button>`).join("");
+  d.returnValue = ""; d.showModal();
+  return new Promise(res => d.addEventListener("close", () => res(d.returnValue), { once: true }));
+}
+async function confirmBox(title, html, yes = "Да") {
+  return (await choiceBox(title, html, [["yes", yes, "primary"]])) === "yes";
 }
 function money(v) { return v == null || v === "" ? "—" : Number(v).toLocaleString("uk-UA") + " ₴"; }
 function ago(ts) {
@@ -128,13 +134,61 @@ function renderJobs() {
   $$(".job", el).forEach(n => n.onclick = () => selectJob(n.dataset.key));
 }
 
+/* ---------- состояние товара (Б/В, Відновлений, Уцінка, Новий) ---------- */
+const CONDS = [["used", "Б/В"], ["refurb", "Відновлений"], ["markdown", "Уцінка"], ["new", "Новий"]];
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* приватное окно */ } }
+S.cond = lsGet("rs-cond");
+function renderCondPick() {
+  $("#cond-pick").innerHTML = `<span class="lbl">Состояние:</span>` + CONDS.map(([v, t]) =>
+    `<button type="button" data-c="${v}" class="${S.cond === v ? "on" : ""}">${t}</button>`).join("");
+  $$("#cond-pick button").forEach(b => b.onclick = () => { S.cond = b.dataset.c; lsSet("rs-cond", S.cond); renderCondPick(); });
+}
+renderCondPick();
+
+/* Запуск/перезапуск. Если пост уже публиковали — спросить: перезаполнить тот товар или создать новый. */
+async function startJob(url, cond, fresh) {
+  try {
+    return await api("/api/start", { url, condition: cond, fresh });
+  } catch (err) {
+    const a = err.data && err.data.already;
+    if (!a) throw err;
+    const name = a.name_ua ? `<p><b>${esc(a.name_ua)}</b></p>` : "";
+    let html, btns;
+    if (!a.item_id) {
+      html = `<p>Этот пост уже выкладывали${a.at ? ` (${esc(a.at)})` : ""}, но номер товара не сохранился — перезаполнить его отсюда нельзя.</p>${name}
+        <p>Можно создать новый товар (старый, если он есть, удаляется только в кабинете Rozetka).</p>`;
+      btns = [["new", "Создать новый товар", "primary"]];
+    } else if (a.exists === false) {
+      html = `<p>Этот пост уже выкладывали (item_id ${esc(a.item_id)}), но на Rozetka этого товара больше нет.</p>${name}`;
+      btns = [["new", "Создать новый товар", "primary"]];
+    } else {
+      html = `<p>Этот пост уже выложен на Rozetka: item_id <b>${esc(a.item_id)}</b>${a.at ? ` (${esc(a.at)})` : ""}.</p>${name}
+        <p><b>Перезаполнить</b> — Codex заново соберёт карточку, а кнопка «Обновить на Rozetka» перезапишет этот же товар
+        (название, описание, характеристики, фото).</p>
+        <p><b>Создать новый</b> — появится второй такой же товар. Удалить старый можно только в кабинете Rozetka
+        (API удалять не умеет).</p>${a.exists == null ? `<p class="muted">Не удалось проверить, жив ли товар на Rozetka.</p>` : ""}`;
+      btns = [["new", "Создать новый", "ghost"], ["update", "Перезаполнить этот товар", "primary"]];
+    }
+    const mode = await choiceBox("Пост уже публиковали", html, btns);
+    if (!mode) return null;
+    return await api("/api/start", { url, condition: cond, fresh: true, mode });
+  }
+}
+
 $("#link-form").onsubmit = async e => {
   e.preventDefault();
   const url = $("#link-input").value.trim();
   if (!url) return;
+  if (!S.cond) {
+    toast("Выберите состояние товара: Б/В, Відновлений, Уцінка или Новий", "err");
+    $("#cond-pick").classList.add("shake"); setTimeout(() => $("#cond-pick").classList.remove("shake"), 600);
+    return;
+  }
   $("#link-go").disabled = true;
   try {
-    const d = await api("/api/start", { url });
+    const d = await startJob(url, S.cond, false);
+    if (!d) return;
     $("#link-input").value = "";
     await loadState();
     selectJob(d.key, true);
@@ -148,7 +202,7 @@ async function selectJob(key, fresh) {
     if (!await confirmBox("Есть несохранённые правки", "Перейти к другой задаче и потерять правки карточки?", "Перейти")) return;
   }
   S.sel = key; S.since = 0; S.events = []; S.draft = null; S.dirty = false; S.post = null;
-  $("#feed").innerHTML = ""; renderJobs(); renderDraft();
+  $("#feed").innerHTML = ""; Feed.reset(); renderJobs(); renderDraft();
   await poll(true);
 }
 
@@ -185,99 +239,30 @@ function renderRunState() {
   rs.className = "run-state" + (running ? " on" : "");
   rs.textContent = running ? (j.status === "fetching" ? "читаю пост…" : "работает…") : (STATUS[j.status] || "");
   $("#btn-stop").classList.toggle("hidden", !running);
-  $("#btn-redo").classList.toggle("hidden", running || !S.sel || j.status === "created");
+  $("#btn-redo").classList.toggle("hidden", running || !S.sel);
   $("#btn-del").classList.toggle("hidden", running || !S.sel);
   const canRefine = !running && !!j.thread_id && !S.busy;
   $("#refine-input").disabled = !canRefine; $("#refine-go").disabled = !canRefine;
-  $("#draft-state").textContent = j.created ? `создан · item_id ${j.created.item_id ?? ""}` : (S.dirty ? "есть правки" : "");
+  $("#draft-state").textContent = j.created ? `${j.created.updated ? "обновлён" : "создан"} · item_id ${j.created.item_id ?? ""}`
+    : j.target_item_id ? `перезаполняю товар ${j.target_item_id}` : (S.dirty ? "есть правки" : "");
   const hasDraft = !!S.draft;
   $("#btn-save").disabled = !hasDraft || running || !S.dirty;
   $("#btn-check").disabled = !hasDraft || running;
-  $("#btn-send").disabled = !hasDraft || running || j.status === "created";
-  $("#btn-send").textContent = j.status === "created" ? "Уже создан" : "Создать на Rozetka";
+  const upd = !!j.target_item_id;
+  $("#btn-send").disabled = !hasDraft || running || (j.status === "created" && !upd);
+  $("#btn-send").textContent = upd ? "Обновить на Rozetka" : j.status === "created" ? "Уже создан" : "Создать на Rozetka";
 }
 
-/* ---------- лента Codex ---------- */
-function renderPost() {
-  const p = S.post; if (!p) return;
-  const card = document.createElement("div");
-  card.className = "post-card";
-  card.innerHTML = `
-    <div class="photos">${p.photos.map(f => `<img src="${photoUrl(S.sel, f)}" alt="">`).join("") || `<span class="muted">без фото</span>`}</div>
-    <details><summary>Текст поста · <a href="${esc(p.source)}" target="_blank" rel="noopener" style="color:var(--blue)">открыть в Telegram</a></summary>
-    <div class="txt">${esc(p.text)}</div></details>`;
-  $$("img", card).forEach(i => i.onclick = () => lightbox(i.src));
-  $("#feed").prepend(card);
-}
-
-function addEvent(ev) {
-  const feed = $("#feed");
-  const id = ev.id ? `ev-${ev.id}` : null;
-  let el = id ? feed.querySelector(`[data-id="${id}"]`) : null;
-  const html = evHtml(ev);
-  if (html == null) return;
-  if (el) {
-    if (ev.kind === "command") {          // не схлопывать открытый вывод при обновлении
-      const open = el.open; el.outerHTML = html; el = feed.querySelector(`[data-id="${id}"]`); if (el && open) el.open = true;
-    } else el.outerHTML = html;
-  } else {
-    const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
-    feed.insertAdjacentHTML("beforeend", html);
-    if (nearBottom) feed.scrollTop = feed.scrollHeight;
-  }
-}
-function evHtml(ev) {
-  const id = ev.id ? ` data-id="ev-${esc(ev.id)}"` : "";
-  switch (ev.kind) {
-    case "status": return `<div class="ev ev-status">${esc(ev.text)}</div>`;
-    case "post": return `<div class="ev ev-status">${esc(ev.text)}</div>`;
-    case "message": return `<div class="ev ev-msg"${id}><span class="who">Codex</span>${esc(ev.text)}</div>`;
-    case "reasoning": return ev.text ? `<div class="ev ev-think"${id}>${esc(ev.text)}</div>` : null;
-    case "command": {
-      const st = ev.status === "in_progress" || ev.exit_code == null ? `<span class="x run">выполняется</span>`
-        : ev.exit_code === 0 ? `<span class="x ok">✓</span>` : `<span class="x bad">код ${esc(ev.exit_code)}</span>`;
-      const kind = /\slookup\s+(\w+)/.exec(ev.command || "");
-      const tag = kind ? `справочник: ${kind[1]}` : "команда";
-      const cmd = kind ? (ev.command.split(/\slookup\s+/)[1] || "") : ev.command;
-      return `<details class="ev ev-cmd"${id}><summary><span class="tag">${esc(tag)}</span><span class="c">${esc(cmd)}</span>${st}</summary>
-        <pre>${esc(prettyOut(ev.output) || "…")}</pre></details>`;
-    }
-    case "file": {
-      const ch = (ev.changes || []).map(c => `${c.kind === "add" ? "+" : "✎"} ${(c.path || "").split(/[\\/]/).pop()}`).join("  ");
-      return `<div class="ev ev-file"${id}>${esc(ch || "изменён файл")}</div>`;
-    }
-    case "todo": return `<div class="ev ev-status"${id}>план: ${esc((ev.items || []).map(i => (i.completed ? "✓ " : "· ") + i.text).join("  "))}</div>`;
-    case "search": return `<div class="ev ev-status"${id}>поиск в интернете: ${esc(ev.query || "")}</div>`;
-    case "error": return `<div class="ev ev-err">${esc(ev.text)}${ev.detail ? `<details><summary>подробности</summary><pre>${esc(ev.detail)}</pre></details>` : ""}</div>`;
-    case "warn": return `<div class="ev ev-warn"${id}>${esc(ev.text)}</div>`;
-    case "usage": {
-      const u = ev.usage || {};
-      return `<div class="ev ev-usage">токены: ${(u.input_tokens || 0).toLocaleString("ru-RU")} → ${(u.output_tokens || 0).toLocaleString("ru-RU")}</div>`;
-    }
-    case "draft": return `<div class="ev ev-ok">✓ ${esc(ev.text)} — проверьте справа</div>`;
-    case "created": return `<div class="ev ev-ok">🎉 ${esc(ev.text)}</div>`;
-    case "user": return `<div class="ev ev-user">${esc(ev.text)}</div>`;
-    default: return null;
-  }
-}
-function prettyOut(s) {
-  if (!s) return s;
-  const t = s.trim();
-  if (t.startsWith("[") || t.startsWith("{")) {
-    try {
-      const v = JSON.parse(t);
-      if (Array.isArray(v)) return v.map(r => typeof r === "object" ? Object.values(r).filter(x => x !== null && x !== false).join(" · ") : r).join("\n");
-      return JSON.stringify(v, null, 1);
-    } catch (e) { /* как есть */ }
-  }
-  return s;
-}
+/* ---------- лента Codex — в feed.js ---------- */
+function renderPost() { if (S.post) Feed.renderPost(S.post, S.sel); }
+function addEvent(ev) { Feed.add(ev); }
 
 $("#btn-redo").onclick = async () => {
   const j = S.job || {};
-  if (!await confirmBox("Собрать карточку заново?", "<p>Codex начнёт с нуля: заново прочитает пост и соберёт черновик. Текущий черновик и ваши правки удалятся.</p>", "Сделать заново")) return;
+  if (j.status !== "created" && !await confirmBox("Собрать карточку заново?", "<p>Codex начнёт с нуля: заново прочитает пост и соберёт черновик. Текущий черновик и ваши правки удалятся.</p>", "Сделать заново")) return;
   try {
-    const d = await api("/api/start", { url: j.url, fresh: true });
+    const d = await startJob(j.url, j.condition || (S.draft && S.draft._condition) || S.cond || "used", true);
+    if (!d) return;
     S.dirty = false;
     await loadState();
     await selectJob(d.key, true);
@@ -311,7 +296,6 @@ $("#refine-form").onsubmit = async e => {
 };
 
 /* ---------- карточка ---------- */
-const STATES = [[1, "Новый"], [0, "Б/В"], [2, "Відновлений"], [3, "Уцінка"]];
 function calcPrice(sp) {
   const s = S.settings; if (!sp) return null;
   let p = Number(sp); const v = Number(s.markup_value || 0);
@@ -335,7 +319,8 @@ function renderDraft() {
   const el = $("#draft"), d = S.draft;
   renderRunState();
   if (!d) { el.innerHTML = `<p class="muted pad">Черновик появится, когда Codex закончит.</p>`; return; }
-  const photos = (S.post && S.post.photos) || [];
+  const official = (d._photo_urls || []).map(u => (d._photo_files || {})[u]).filter(Boolean);
+  const photos = [...official, ...((S.post && S.post.photos) || [])];
   const chosen = (d.pictures || []).map(p => p.file).filter(Boolean);
   const doubts = d._doubts && d._doubts.length ? `<div class="doubts"><b>Codex просит проверить:</b><ul>${d._doubts.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
   const desc = S.descLang === "ua" ? d.description_ua : d.description;
@@ -344,7 +329,8 @@ function renderDraft() {
     <div class="sub">Фото <span class="muted" style="text-transform:none;letter-spacing:0">— нажмите, чтобы убрать/вернуть; первое — главное</span></div>
     <div class="d-photos">${photos.map(f => {
       const i = chosen.indexOf(f);
-      return `<div class="d-photo ${i >= 0 ? "on" : ""}" data-f="${esc(f)}"><img src="${photoUrl(S.sel, f)}" alt=""><span class="n">${i + 1}</span></div>`;
+      const src = official.includes(f) ? `<span class="src">офиц.</span>` : `<span class="src tg">TG</span>`;
+      return `<div class="d-photo ${i >= 0 ? "on" : ""}" data-f="${esc(f)}"><img src="${photoUrl(S.sel, f)}" alt=""><span class="n">${i + 1}</span>${src}</div>`;
     }).join("")}</div>
 
     <label>Название (укр.)<textarea data-k="name_ua" rows="2">${esc(d.name_ua)}</textarea></label>
@@ -358,7 +344,7 @@ function renderDraft() {
     <div class="price-note">${d._price_manual ? `цена введена вручную · <a href="#" id="price-auto" style="color:var(--green2)">считать по наценке</a>` : `наценка ${esc(markupText())}, округление до ${esc(S.settings.round_to)} ₴ — меняется в «Настройках»`}</div>
 
     <div class="grid2">
-      <label>Состояние<select data-k="state" data-num="1">${STATES.map(([v, t]) => `<option value="${v}" ${Number(d.state ?? 1) === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label>Состояние<select id="d-cond">${d._condition ? "" : `<option value="" selected disabled>— выберите —</option>`}${CONDS.map(([v, t]) => `<option value="${v}" ${(d._condition || "") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label>Количество<input type="number" min="0" data-k="stock_quantity" data-num="1" value="${esc(d.stock_quantity ?? 1)}"></label>
     </div>
     ${Number(d.state) === 3 ? `<label>Дефект (укр.)<input data-k="docket_ua" value="${esc(d.docket_ua || "")}"></label><label>Дефект (рус.)<input data-k="docket" value="${esc(d.docket || "")}"></label>` : ""}
@@ -366,7 +352,6 @@ function renderDraft() {
       <span class="pill">категория: ${esc(d._category || "")} #${esc(d.category_id ?? "—")}</span>
       <span class="pill">бренд: ${esc(d._producer || (d.producer && d.producer.title) || "")} #${esc(d.producer ? d.producer.id : "—")}</span>
       ${d.series && d.series.title ? `<span class="pill">серия: ${esc(d.series.title)}</span>` : ""}
-      <span class="pill">артикул: ${esc(d.price_offer_id || "")}</span>
     </div>
 
     <div class="sub">Характеристики · ${(d.params || []).length}</div>
@@ -424,6 +409,15 @@ function bindDraft() {
   });
   $$("[data-lang]", el).forEach(b => b.onclick = () => { S.descLang = b.dataset.lang; renderDraft(); });
   $$("[data-mode]", el).forEach(b => b.onclick = () => { S.descMode = b.dataset.mode; renderDraft(); });
+  const dc = $("#d-cond");
+  if (dc) dc.onchange = async () => {
+    try {
+      const r = await api("/api/condition", { key: S.sel, condition: dc.value, draft: S.dirty ? S.draft : undefined });
+      S.dirty = false;
+      toast(r.refining ? "Название поменял, Codex переписывает абзац «Стан»…" : "Состояние изменено", "ok");
+      await poll(true);
+    } catch (e) { toast(e.message, "err"); renderDraft(); }
+  };
   const pa = $("#price-auto");
   if (pa) pa.onclick = e => { e.preventDefault(); d._price_manual = false; d.price = calcPrice(d._supplier_price); touch(); renderDraft(); };
 }
@@ -445,15 +439,17 @@ $("#btn-send").onclick = async () => {
     if (S.dirty) await saveDraft(true);
     const c = await api("/api/check", { key: S.sel });
     const d = S.draft;
-    const ok = await confirmBox("Создать товар на Rozetka?", `
+    const upd = !!(S.job && S.job.target_item_id);
+    const ok = await confirmBox(upd ? `Обновить товар ${S.job.target_item_id} на Rozetka?` : "Создать товар на Rozetka?", `
+      ${upd ? "<p>Название, описание, характеристики и фото товара будут перезаписаны.</p>" : ""}
       <p><b>${esc(d.name_ua)}</b></p>
       <p>Цена: <b>${money(d.price)}</b> · количество ${esc(d.stock_quantity)} · фото ${(d.pictures || []).length} · характеристик ${(d.params || []).length}</p>
       <p>${d.is_approve ? "Товар сразу уйдёт на модерацию." : "Товар появится в кабинете, на модерацию отправите сами."}</p>
-      ${c.warnings.length ? `<div class="doubts">${c.warnings.map(esc).join("<br>")}</div>` : ""}`, "Создать");
+      ${c.warnings.length ? `<div class="doubts">${c.warnings.map(esc).join("<br>")}</div>` : ""}`, upd ? "Обновить" : "Создать");
     if (!ok) return;
     $("#btn-send").disabled = true;
     const r = await api("/api/send", { key: S.sel });
-    toast(`Создано на Rozetka · item_id ${r.item && r.item.item_id}`, "ok");
+    toast(`${upd ? "Обновлено" : "Создано"} на Rozetka · item_id ${r.item && r.item.item_id}`, "ok");
     S.goods.items = [];
     poll(true); loadState();
   } catch (e) { toast(e.message, "err"); renderRunState(); }

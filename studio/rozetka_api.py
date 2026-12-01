@@ -202,3 +202,28 @@ def create_item(body):
     """POST /items-create/create. Не повторяется: при сетевой ошибке товар мог создаться."""
     c = call("POST", "/items-create/create", body=body)
     return (c or {}).get("item") or c
+
+
+# ---------- правка уже созданного (удалять товары API Rozetka не умеет) ----------
+
+def item_details(item_id):
+    """GET /goods/details. None — товара нет (удалён); у удалённого Rozetka отдаёт пустой item."""
+    c = call("GET", "/goods/details", query={"item_id": int(item_id)})
+    it = (c or {}).get("item") if isinstance(c, dict) else None
+    return it if isinstance(it, dict) and it.get("item_id") else None
+
+
+def update_item(item):
+    """PUT /items-create/mass-update-basic-data для одного товара. params — полным списком, иначе сотрутся."""
+    c = call("PUT", "/items-create/mass-update-basic-data", body={"items": [item]})
+    if not (c or {}).get("items_updated"):
+        raise RozetkaError("Rozetka не обновила товар (items_updated = 0)", c)
+    return c
+
+
+def update_price(rz_item_id, price, stock=None):
+    """PUT /items/mass-update: цена и количество (только для товаров с rz_item_id)."""
+    it = {"item_rz_id": int(rz_item_id), "price": int(price)}
+    if stock is not None:
+        it["stock_quantity"] = int(stock)
+    return call("PUT", "/items/mass-update", body={"items": [it]})

@@ -93,7 +93,8 @@ class CodexRun:
         common = ["--json", "--skip-git-repo-check",
                   "-c", 'sandbox_mode="workspace-write"',
                   "-c", "sandbox_workspace_write.network_access=true",
-                  "-c", 'approval_policy="never"']
+                  "-c", 'approval_policy="never"',
+                  "-c", 'web_search="live"']  # поиск официальных фото на сайте производителя
         if self.extra_dirs:
             roots = ", ".join(json.dumps(Path(d).as_posix()) for d in self.extra_dirs)
             common += ["-c", f"sandbox_workspace_write.writable_roots=[{roots}]"]

@@ -11,9 +11,17 @@ import threading
 import time
 from pathlib import Path
 
-from . import codex_runner, config, prompt, rozetka_api, telegram
+from . import codex_runner, condition, config, photos, prompt, rozetka_api, telegram
 
 _lock = threading.RLock()
+
+
+class AlreadyCreated(RuntimeError):
+    """Пост уже публиковали — человек решает: обновить тот товар или создать заново."""
+
+    def __init__(self, info):
+        super().__init__("Товар по этому посту уже создавали на Rozetka")
+        self.info = info
 _jobs = {}
 _active = {"key": None, "run": None}
 log = print  # main.py подменяет на красивый вывод в консоль
@@ -30,6 +38,9 @@ class Job:
         self.post = None
         self.usage = None
         self.created = None            # ответ Rozetka после создания
+        self.condition = None          # used | refurb | markdown | new — см. condition.py
+        self.mode = None               # None — новый товар; "update" — перезаполнить target_item_id; "new" — создать ещё раз
+        self.target_item_id = None
         self.started_at = time.time()
         self.updated_at = time.time()
 
@@ -38,6 +49,7 @@ class Job:
         d = self.draft() or {}
         return {"key": self.key, "url": self.url, "status": self.status, "error": self.error,
                 "thread_id": self.thread_id, "usage": self.usage, "created": self.created,
+                "condition": self.condition, "mode": self.mode, "target_item_id": self.target_item_id,
                 "started_at": self.started_at, "updated_at": self.updated_at,
                 "title": d.get("name_ua") or (self.post or {}).get("text", "")[:80],
                 "photo": (self.post or {}).get("photos", [None])[0] if (self.post or {}).get("photos") else None}
@@ -87,6 +99,7 @@ def _load_existing():
             j.status, j.error = "failed", "Программа была закрыта во время работы"
         j.error = j.error or m.get("error")
         j.thread_id, j.usage, j.created = m.get("thread_id"), m.get("usage"), m.get("created")
+        j.condition, j.mode, j.target_item_id = m.get("condition"), m.get("mode"), m.get("target_item_id")
         j.started_at, j.updated_at = m.get("started_at", 0), m.get("updated_at", 0)
         pj = j.dir / "post.json"
         if pj.exists():
@@ -142,21 +155,54 @@ def compute_price(supplier_price, cfg):
     return int(math.ceil(p / step) * step) if step > 1 else int(round(p))
 
 
-def finalize_draft(job, d, cfg):
-    """Дописать то, что решает программа, а не Codex: источник, артикул, цену, модерацию, фото."""
+def finalize_draft(job, d, cfg, fetch_photos=False):
+    """Дописать то, что решает программа, а не Codex: источник, состояние, цену, модерацию, фото.
+
+    fetch_photos — скачать новые официальные фото (сеть, до минут): только после хода Codex и вне замка.
+    """
     d["_source"] = job.url
-    d.setdefault("price_offer_id", job.key)
+    d.pop("price_offer_id", None)  # Offer ID не ставим — Rozetka сгенерирует сама
+    code = d.get("_condition") or job.condition or condition.from_state(d.get("state"))
+    if code:
+        condition.apply(d, code)
     if not d.get("_price_manual"):
         d["price"] = compute_price(d.get("_supplier_price"), cfg)
     d.setdefault("is_approve", bool(cfg.get("is_approve")))
     d.setdefault("available", True)
     d.setdefault("stock_quantity", 1)
-    photos = (job.post or {}).get("photos") or []
+    post_photos = (job.post or {}).get("photos") or []
     pics = [p if isinstance(p, dict) else {"file": str(p)} for p in (d.get("pictures") or [])]
     if "pictures" not in d:
-        pics = [{"file": p} for p in photos]
+        pics = [{"file": p} for p in post_photos]
+    if fetch_photos:
+        pics = _merge_official_photos(job, d, pics)
     d["pictures"] = pics
     return d
+
+
+def _merge_official_photos(job, d, pics):
+    """Скачать новые ссылки из _photo_urls. Первые официальные фото заменяют фото из поста, следующие — дописываются.
+
+    Неудачные ссылки запоминаются в _photo_failed, чтобы не качать их снова при каждом ходе.
+    """
+    urls = d.get("_photo_urls")
+    urls = [u for u in urls if isinstance(u, str)] if isinstance(urls, list) else []
+    d["_photo_urls"] = list(dict.fromkeys(urls))
+    known = d.get("_photo_files") if isinstance(d.get("_photo_files"), dict) else {}
+    known = {u: f for u, f in known.items() if isinstance(f, str)}
+    failed = set(d.get("_photo_failed") or [])
+    files, errors = photos.download([u for u in d["_photo_urls"] if u not in failed and u not in known], job.dir, known)
+    d["_photo_files"] = files
+    d["_photo_failed"] = sorted(failed | {u for u in d["_photo_urls"] if u not in files})
+    new = [files[u] for u in d["_photo_urls"] if u in files and u not in known]
+    job.photo_report = {"official": sum(u in files for u in d["_photo_urls"]), "errors": errors}
+    if not new:
+        return pics
+    if not d.get("_photos_set"):
+        d["_photos_set"] = True
+        return [{"file": f} for f in new]
+    have = {p.get("file") for p in pics}
+    return pics + [{"file": f} for f in new if f not in have]
 
 
 # ---------- запуск ----------
@@ -169,7 +215,7 @@ def _run_codex(job, text, images=(), resume=False):
     try:
         ok = run.run()
     finally:
-        _active.update(key=None, run=None)
+        _active["run"] = None  # key снимает work() после _after_codex: пока качаются фото, Codex «занят»
     if run.thread_id:
         job.thread_id = run.thread_id
     return ok
@@ -183,30 +229,75 @@ def _after_codex(job, ok):
         job.status = "failed"
         job.error = job.error or "Codex не справился — см. ленту"
     else:
-        job.write_draft(finalize_draft(job, d, config.load()))
+        if d.get("_photo_urls"):
+            job.add_event({"kind": "status", "text": f"Скачиваю официальные фото: {len(d['_photo_urls'])} шт…"})
+        job.photo_report = {}
+        job.write_draft(finalize_draft(job, d, config.load(), fetch_photos=True))
+        rep = job.photo_report or {}
+        if rep.get("errors"):
+            job.add_event({"kind": "warn", "text": f"Не скачались фото: {len(rep['errors'])}",
+                           "detail": "\n".join(rep["errors"])})
+        if d.get("_photo_urls") is not None and not rep.get("official") and not d.get("_photos_set"):
+            job.add_event({"kind": "warn", "text": "Официальные фото не нашлись — стоят фото из поста"})
         job.status, job.error = "ready", (None if ok else "Codex прервался, черновик может быть неполным")
         job.add_event({"kind": "draft", "text": "Черновик готов"})
     job.save()
     log(f"{job.key}: {job.status}" + (f" — {job.error}" if job.error else ""))
 
 
-def start(url, fresh=False):
-    """fresh=True — собрать карточку заново: старый черновик и сессия Codex удаляются."""
+def already_info(url, job=None):
+    """Последний созданный по посту товар и жив ли он ещё на Rozetka (None — не удалось узнать)."""
+    hist = [h for h in config.read_history() if h.get("source") == url]
+    recs = [h for h in hist if h.get("item_id")]
+    item_id = recs[-1]["item_id"] if recs else ((job.created or {}).get("item_id") if job and job.created else None)
+    if not item_id and not hist and not (job and job.status == "created"):
+        return None
+    exists = None  # None — не знаем (нет item_id или сеть/вход): решает человек
+    if item_id:
+        try:
+            exists = rozetka_api.item_details(item_id) is not None
+        except Exception:
+            pass
+    last = (recs or hist or [{}])[-1]
+    return {"item_id": item_id, "exists": exists, "name_ua": last.get("name_ua"), "at": last.get("at")}
+
+
+def start(url, fresh=False, cond=None, mode=None):
+    """fresh=True — собрать карточку заново: старый черновик и сессия Codex удаляются.
+
+    cond — состояние товара (condition.CONDITIONS). Если пост уже публиковали, нужен mode:
+    "update" — Codex перезаполнит тот же товар, "new" — создать новый товар.
+    """
     channel, post_id = telegram.parse_link(url)
     key = f"{channel}-{post_id}"
+    url = f"https://t.me/{channel}/{post_id}"
+    if mode not in (None, "update", "new"):
+        raise ValueError("Неизвестный режим")
+    with _lock:
+        job = _jobs.get(key)
+        if job and job.status in ("fetching", "running"):
+            return job
+        if job and job.status == "ready" and not fresh:
+            return job  # черновик уже есть — не затираем правки; переделать можно просьбой к Codex
+    condition.get(cond)
+    info = None
+    if (job and job.status == "created") or _already_created(url):
+        info = already_info(url, job)  # сетевой вызов — вне замка
+        if info and not mode:
+            raise AlreadyCreated(info)
+        if info and mode == "update" and not info["item_id"]:
+            raise ValueError("Номер старого товара неизвестен — перезаполнить нельзя, только создать новый")
     with _lock:
         if _active["key"]:
             raise RuntimeError(f"Codex уже занят задачей {_active['key']} — дождитесь или остановите её")
         job = _jobs.get(key)
-        if job and job.status in ("fetching", "running"):
-            return job
-        if job and job.status == "sending":
-            raise RuntimeError("Товар по этому посту сейчас отправляется на Rozetka")
-        if (job and job.status == "created") or _already_created(f"https://t.me/{channel}/{post_id}"):
-            raise RuntimeError("Товар по этому посту уже создан на Rozetka (см. «Мои товары»)")
-        if job and job.status == "ready" and not fresh:
-            return job  # черновик уже есть — не затираем правки; переделать можно просьбой к Codex
-        job = Job(key, f"https://t.me/{channel}/{post_id}")
+        if job and job.status in ("fetching", "running", "sending"):
+            raise RuntimeError("Задача по этому посту сейчас в работе")
+        job = Job(key, url)
+        job.condition = cond
+        if info:
+            job.mode = mode
+            job.target_item_id = info["item_id"] if mode == "update" else None
         if job.dir.exists():
             for f in job.dir.iterdir():
                 if f.is_file():
@@ -229,7 +320,7 @@ def start(url, fresh=False):
             job.save()
             log(f"{key}: Codex работает")
             images = [job.dir / p for p in job.post["photos"][:6]]
-            ok = _run_codex(job, prompt.first_run(job.post, config.load()), images=images)
+            ok = _run_codex(job, prompt.first_run(job.post, config.load(), job.condition), images=images)
             _after_codex(job, ok)
         except Exception as e:  # ошибка задачи не должна ронять сервер
             job.status, job.error = "failed", str(e)
@@ -252,8 +343,10 @@ def refine(key, request):
             raise RuntimeError("Codex сейчас занят")
         if not job.thread_id:
             raise RuntimeError("У задачи нет сессии Codex — запустите заново")
-        if job.status == "created":
-            raise RuntimeError("Товар уже создан на Rozetka — правьте его в кабинете продавца")
+        if job.status == "created" and not job.target_item_id:
+            raise RuntimeError("Товар уже создан на Rozetka — нажмите «Сделать заново» и выберите «Перезаполнить»")
+        if job.status in ("fetching", "running", "sending"):
+            raise RuntimeError("Задача сейчас в работе")
         _active["key"] = key
         job.status = "running"
         job.save()
@@ -314,6 +407,29 @@ def save_draft(key, d):
     return job.draft()
 
 
+def set_condition(key, code, draft=None):
+    """Сменить состояние: хвост названия и state — сразу, абзац «Стан» в описании перепишет Codex."""
+    c = condition.get(code)
+    job = get(key)
+    with _lock:
+        if _active["key"] or job.status in ("fetching", "running", "sending"):
+            raise RuntimeError("Codex сейчас занят — подождите")
+        if job.status == "created" and not job.target_item_id:
+            raise RuntimeError("Товар уже создан — смените состояние через «Сделать заново»")
+        d = draft or job.draft()
+        if not d:
+            raise ValueError("Черновика нет")
+        job.condition = code
+        d["_condition"] = code
+        job.write_draft(finalize_draft(job, d, config.load()))
+        job.save()
+    if job.thread_id:
+        refine(key, f"Состояние товара теперь: {c['label']}. Перепиши абзац «Стан» в description_ua и description "
+                    f"под это состояние ({c['prompt']}). Остальное не меняй.")
+        return True
+    return False
+
+
 # ---------- проверка и создание ----------
 
 REQUIRED = {"name": "название (рус.)", "name_ua": "название (укр.)", "category_id": "категория",
@@ -363,11 +479,13 @@ def check(key):
 
 
 def send(key):
+    """Создать товар на Rozetka или (режим update) перезаписать уже созданный."""
     job = get(key)
     with _lock:
         if job.status in ("running", "fetching", "sending"):
             raise RuntimeError("Задача сейчас занята")
-        if job.status == "created" or job.created or _already_created(job.url):
+        updating = bool(job.target_item_id)
+        if not updating and (job.status == "created" or job.created or (_already_created(job.url) and job.mode != "new")):
             raise RuntimeError("Этот товар уже создан на Rozetka")
         d = job.draft()
         if not d:
@@ -375,7 +493,10 @@ def send(key):
         body = build_body(job, d)
         prev, job.status = job.status, "sending"
     try:  # сетевой вызов — без общего замка, чтобы интерфейс не замирал
-        item = rozetka_api.create_item(body)
+        if updating:
+            item = _update_existing(job, body)
+        else:
+            item = rozetka_api.create_item(body)
     except Exception:
         job.status = prev
         raise
@@ -383,8 +504,43 @@ def send(key):
     job.status = "created"
     job.save()
     rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "source": job.url, "key": job.key,
-           "item_id": (item or {}).get("item_id"), "name_ua": d.get("name_ua"), "price": d.get("price")}
+           "item_id": (item or {}).get("item_id"), "name_ua": d.get("name_ua"), "price": d.get("price"),
+           "action": "update" if updating else "create"}
     config.add_history(rec)
-    job.add_event({"kind": "created", "text": f"Создано на Rozetka: item_id {rec['item_id']}"})
-    log(f"{job.key}: создан на Rozetka, item_id {rec['item_id']}")
+    word = "Обновлено" if updating else "Создано"
+    job.add_event({"kind": "created", "text": f"{word} на Rozetka: item_id {rec['item_id']}"})
+    for w in (item or {}).get("_warnings", []):
+        job.add_event({"kind": "warn", "text": w})
+    log(f"{job.key}: {word.lower()} на Rozetka, item_id {rec['item_id']}")
     return item
+
+
+UPDATE_FIELDS = ("name", "name_ua", "producer", "series", "article", "description", "description_ua",
+                 "params", "pictures", "docket", "docket_ua", "is_approve", "need_translation")
+
+
+def _update_existing(job, body):
+    """PUT mass-update-basic-data по item_id; цену — /items/mass-update (только если у товара есть rz_item_id)."""
+    item_id = job.target_item_id
+    det = rozetka_api.item_details(item_id)
+    if det is None:
+        raise RuntimeError(f"Товара {item_id} больше нет на Rozetka — нажмите «Сделать заново» → «Создать новый»")
+    if not body.get("params"):
+        raise ValueError("В черновике нет характеристик — обновление стёрло бы их у товара на Rozetka")
+    upd = {k: body[k] for k in UPDATE_FIELDS if k in body}
+    upd["item_id"] = item_id
+    if not det.get("rz_item_id"):
+        upd["category_id"] = body.get("category_id")  # категорию Rozetka меняет только у ещё не опубликованных
+    rozetka_api.update_item(upd)
+    warnings = []
+    if det.get("rz_item_id"):
+        try:  # основные данные уже записаны — сбой цены не должен выглядеть как «ничего не обновилось»
+            rozetka_api.update_price(det["rz_item_id"], body["price"], body.get("stock_quantity"))
+        except Exception as e:
+            warnings.append(f"Описание обновлено, а цену поменять не удалось: {e} — поправьте в кабинете")
+    elif det.get("price") != body["price"]:
+        warnings.append(f"Цену ({body['price']} ₴) через API поменять нельзя, пока товар не прошёл модерацию — "
+                        f"поменяйте в кабинете (сейчас {det.get('price')} ₴)")
+    if det.get("state") is not None and det.get("state") != body.get("state"):
+        warnings.append("Состояние товара через API не меняется — поправьте его в кабинете Rozetka")
+    return {"item_id": item_id, "updated": True, "_warnings": warnings}

@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import codex_runner, config, jobs, rozetka_api, updater
+from . import codex_runner, config, jobs, photos, rozetka_api, updater
 
 if getattr(sys, "frozen", False):
     WEB = Path(sys._MEIPASS) / "studio" / "web"
@@ -167,8 +167,12 @@ class Handler(BaseHTTPRequestHandler):
                 _codex_cache["data"] = None
                 return self._ok()
             if p == "/api/start":
-                j = jobs.start(b.get("url", ""), fresh=bool(b.get("fresh")))
+                j = jobs.start(b.get("url", ""), fresh=bool(b.get("fresh")), cond=b.get("condition"),
+                               mode=b.get("mode"))
                 return self._ok({"key": j.key})
+            if p == "/api/condition":
+                refining = jobs.set_condition(b["key"], b.get("condition"), b.get("draft"))
+                return self._ok({"refining": refining})
             if p == "/api/refine":
                 jobs.refine(b["key"], (b.get("text") or "").strip() or "проверь карточку ещё раз")
                 return self._ok()
@@ -190,8 +194,12 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=_install_update, daemon=True).start()
                 return self._ok()
             if p == "/api/lookup":
+                if b["kind"] == "page":  # картинки со страницы производителя (у Codex в песочнице HTTPS не работает)
+                    return self._ok({"rows": photos.page_images((b.get("params") or {}).get("url"))})
                 return self._ok({"rows": rozetka_api.lookup(b["kind"], b.get("params") or {})})
             return self._err("не найдено", 404)
+        except jobs.AlreadyCreated as e:
+            return self._err(e, 409, already=e.info)
         except rozetka_api.RozetkaError as e:
             return self._err(e, 502, details=e.details)
         except (ValueError, RuntimeError, KeyError) as e:

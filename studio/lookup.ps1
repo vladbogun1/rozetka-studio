@@ -1,5 +1,5 @@
 # Rozetka dictionaries for Codex: asks the running Rozetka Studio (no password, no exe start in the sandbox).
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File lookup.ps1 <categories|producers|series|attributes|values> key=value ...
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File lookup.ps1 <categories|producers|series|attributes|values|page> key=value ...
 # ASCII only: Windows PowerShell 5.1 reads BOM-less files in the ANSI code page.
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
